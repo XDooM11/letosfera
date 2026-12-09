@@ -10,11 +10,13 @@ export function globe(canvas, topology, countryLabels, select, initialPosition) 
   const borders = mesh(topology, topology.objects.countries, (a, b) => a !== b);
   const grid = geoGraticule10();
   const ctx = canvas.getContext('2d');
+  const panel = document.getElementById('panel');
+  const header = document.querySelector('.top');
   const projection = geoOrthographic().clipAngle(90).precision(.5);
   const path = geoPath(projection, ctx);
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let center = initialPosition;
-  let zoom = window.innerWidth <= 650 ? 3.65 : 5;
+  let zoom = window.innerWidth <= 740 ? 3.65 : 4.65;
   let width = 0;
   let height = 0;
   let size = 0;
@@ -80,8 +82,13 @@ export function globe(canvas, topology, countryLabels, select, initialPosition) 
     pending = 0;
     if (!width || !height || !state) return;
     const { routes, airports, catalog, selected, activeRoute } = state;
-    const [cx, cy] = [width / 2, height * .49];
-    const base = Math.min(width * .405, height * .43);
+    const mobile = width <= 740;
+    const panelBox = panel.getBoundingClientRect();
+    const headerBottom = header.getBoundingClientRect().bottom;
+    const viewWidth = mobile ? width : panelBox.left;
+    const viewHeight = mobile ? panelBox.top - headerBottom : height - headerBottom;
+    const [cx, cy] = [viewWidth * .5, headerBottom + viewHeight * .48];
+    const base = Math.min(viewWidth * .42, Math.max(160, viewHeight) * .48);
     size = base * zoom;
     projection.translate([cx, cy]).scale(size).rotate([-center[0], -center[1], 0]);
     ctx.setTransform(dpi, 0, 0, dpi, 0, 0);
@@ -108,7 +115,7 @@ export function globe(canvas, topology, countryLabels, select, initialPosition) 
       const cell = `${Math.floor(x / dotSpacing)},${Math.floor(y / dotSpacing)}`;
       if (airportCells.has(cell)) continue;
       airportCells.add(cell);
-      ring(x, y, zoom > 2.2 ? 2 : 1.4, '#dfd9ab9e');
+      ring(x, y, item.hasTraffic ? 2.55 : zoom > 2.2 ? 1.85 : 1.4, item.hasTraffic ? '#ffd060' : '#c8c3a195');
       hits.push({ x, y, r: 4.5, item, priority: 0 });
     }
     const names = [];
@@ -116,7 +123,7 @@ export function globe(canvas, topology, countryLabels, select, initialPosition) 
       const chosen = item === selected;
       const [x, y, visible] = point(item.position);
       if (!visible || x < -24 || x > width + 24 || y < -24 || y > height + 24) continue;
-      ring(x, y, chosen ? 7 : 3.2, chosen ? '#fff1be' : '#dfb35e');
+      ring(x, y, chosen ? 5.5 : item.hasTraffic ? 3.1 : 2.5, item.hasTraffic ? '#ffd060' : '#c8c3a1');
       if (chosen) ring(x, y, 10, null, '#fff3ba', 2);
       hits.push({ x, y, r: 8, item, priority: 0 });
       if (chosen || (names.length < 7 && width > 640 && (zoom > 4 || ['PRG','LHR','JFK','GRU','JNB','DXB','SIN','SYD','HND'].includes(item.code)))) {
@@ -142,12 +149,15 @@ export function globe(canvas, topology, countryLabels, select, initialPosition) 
   }
 
   function schedule() { if (!pending) pending = requestAnimationFrame(draw); }
-  new ResizeObserver(() => {
+  const resize = new ResizeObserver(() => {
     width = canvas.clientWidth; height = canvas.clientHeight;
     dpi = Math.min(2, devicePixelRatio || 1);
     canvas.width = Math.round(width * dpi); canvas.height = Math.round(height * dpi);
     schedule();
-  }).observe(canvas);
+  });
+  resize.observe(canvas);
+  resize.observe(header);
+  resize.observe(panel);
 
   function changeZoom(multiplier) { cancelAnimationFrame(moving); zoom = clamp(zoom * multiplier, .72, 24); schedule(); }
   function move(dx, dy) {
@@ -218,9 +228,8 @@ export function globe(canvas, topology, countryLabels, select, initialPosition) 
     else return;
     event.preventDefault();
   });
-  return { update(next) { state = next; schedule(); }, focus, activate(action) {
-    if (action === 'reset') focus([-19, 27], 1);
-    else changeZoom(action === 'in' ? 1.23 : 1 / 1.23);
+  return { update(next) { state = next; schedule(); }, activate(action) {
+    changeZoom(action === 'in' ? 1.23 : 1 / 1.23);
   }, focusAirport(coords) { focus(coords, clamp(zoom, 3.3, 5)); } };
 }
 

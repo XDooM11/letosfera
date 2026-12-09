@@ -11,7 +11,7 @@
 
 Každá neuspořádaná dvojice se započítá jednou. Při překryvu má přednost jediný zdroj v pořadí CAA, BITRE, BTS, ANAC. Publikovaná linková data obsahují dvojice letišť a jejich zdroj. Oblouk je ortodroma vizuálně zvednutá nad kouli. Všechny linky mají plnou žlutou čáru stejné výchozí šířky a vybranou linku zvýrazňuje silnější čára.
 
-Výchozí pohled je zaměřen na Prahu. Každé letiště ukáže svůj dostupný seznam přímých spojení. Po výběru linky lze otevřít detail letiště na druhém konci.
+Výchozí pohled je zaměřen na Londýn–Heathrow. Každé letiště ukáže svůj dostupný seznam přímých spojení. Po výběru linky lze otevřít detail letiště na druhém konci.
 
 ## Archivní síť a její omezení
 

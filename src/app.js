@@ -15,6 +15,7 @@ const sources = {
   OPENFLIGHTS: ['OpenFlights', 'https://openflights.org/data.php'],
 };
 const countryNames = new Intl.DisplayNames(['cs'], { type: 'region' });
+const countForm = new Intl.PluralRules('cs');
 const openingSources = {
   PRG: ['Letiště Praha', 'https://www.prg.aero/historie-letiste-vaclava-havla-praha'],
   JFK: ['Port Authority', 'https://www.panynj.gov/content/dam/airports/statistics/statistics-general-info/annual-atr/ATR_2024.pdf#page=7'],
@@ -62,22 +63,13 @@ function routeRow(route, origin) {
 function airportFacts(a) {
   const recent = a.passengers ? [a.passengers[1], 'ACI'] : a.total;
   const [total, totalSource] = recent || [];
-  const measure = totalSource === 'BITRE' ? 'Vnitrostátní cestující 2025' : totalSource === 'BTS' || totalSource === 'ANAC' ? 'Cestující na úsecích 2025' : 'Cestující 2025';
-  const [openingName, openingLink] = a.opening ? openingSources[a.opening[1]] || ['Wikidata', `https://www.wikidata.org/wiki/${a.opening[1]}`] : [];
+  const scope = totalSource === 'BITRE' ? 'Vnitrostátní provoz' : totalSource === 'BTS' || totalSource === 'ANAC' ? 'Vykázané úseky' : '';
+  const [openingName, openingLink] = openingSources[a.opening?.[1]] || [];
   return `<dl class="facts airport-facts">
-    <div class="passenger-stat"><dt>${measure}</dt><dd>${total ? `${totalSource === 'BITRE' ? '≈ ' : ''}${integer.format(total)}<small>${sourceLink(totalSource)}</small>` : 'Údaj není dostupný'}</dd></div>
+    <div class="passenger-stat"><dt>Přepraveno cestujících v roce 2025</dt><dd>${total ? `${totalSource === 'BITRE' ? '≈ ' : ''}${integer.format(total)}<small>${scope ? `${scope} · ` : ''}${sourceLink(totalSource)}</small>` : 'Údaj není dostupný'}</dd></div>
     ${a.opening ? `<div><dt>Otevřeno</dt><dd>${a.opening[0]}<small>${external(openingLink, openingName)}</small></dd></div>` : ''}
     ${a.elevation == null ? '' : `<div><dt>Nadm. výška</dt><dd>${integer.format(a.elevation)} m</dd></div>`}
-  </dl>${a.website || a.wikipedia ? `<div class="airport-links">${external(a.website, 'Web letiště')}${external(a.wikipedia, 'Historie a informace')}</div>` : ''}`;
-}
-
-function airportSummary(airport) {
-  if (airport.code === 'PRG') return 'Hlavní mezinárodní letiště Česka leží v pražské Ruzyni. Odtud vedou přímá spojení po Evropě i na další kontinenty.';
-  const region = countryNames.of(airport.country) || airport.country;
-  const area = airport.city && airport.city !== airport.name ? `${airport.city} · ${region}` : region;
-  const regions = new Set(airport.links.map((route) => destination(route, airport).country));
-  const connect = regions.size ? ` Katalog eviduje spojení do ${integer.format(regions.size)} zemí a území.` : '';
-  return `Letiště obsluhuje oblast ${area}.${connect}`;
+  </dl>`;
 }
 
 function routeDetail(route, airport) {
@@ -88,9 +80,10 @@ function routeDetail(route, airport) {
 
 function renderAirport() {
   const airport = stage.selected;
-  panel.innerHTML = `<p class="kicker">Letiště${airport.icao ? ` · ${airport.icao}` : ''}</p><h1>${airport.code}</h1><p class="airport-name">${esc(airport.name)}</p>
-    <p class="sub airport-summary">${esc(airportSummary(airport))}</p>${airportFacts(airport)}
-    <div class="links-heading"><h2>Přímá spojení</h2><span>${integer.format(airport.links.length)} v katalogu</span></div>
+  const count = airport.links.length;
+  const heading = `${integer.format(count)} ${({ one: 'přímé', few: 'přímá' })[countForm.select(count)] || 'přímých'} spojení`;
+  panel.innerHTML = `<h1>${airport.code}</h1><p class="airport-name">${esc(airport.name)}</p>${airportFacts(airport)}
+    <h2 class="links-heading">${heading}</h2>
     <div id="selected-route" aria-live="polite"></div>
     ${airport.links.length ? `<div class="row-list">${airport.links.map((route) => routeRow(route, airport)).join('')}</div>` : '<p class="empty">V použitých zdrojích zatím pro toto letiště chybí přímé spojení.</p>'}`;
 }
@@ -103,6 +96,7 @@ function selectAirport(airport, move = true) {
   for (const route of stage.routes) route.arc ??= buildRoute(route.a, route.b).arc;
   stage.airports = [airport, ...stage.routes.map((route) => destination(route, airport))];
   renderAirport();
+  panel.scrollTop = 0;
   scene.update({ ...stage });
   if (move) {
     scene.focusAirport(airport.position);
@@ -162,8 +156,8 @@ document.addEventListener('click', (event) => {
 async function start() {
   renderIcons();
   const [world, labels, stations, archive, reported, totals] = await Promise.all(['world', 'labels', 'airports', 'routes', 'reported-routes', 'traffic'].map(json));
-  airports = new Map(stations.map(([code, name, city, icao, lon, lat, passengers, country, elevation, website, wikipedia, opening]) => [code,
-    { code, name, city, icao, position: [lon, lat], passengers, country, elevation, website, wikipedia, opening, total: totals[code], links: [], search: searchKey(`${name} ${city} ${countryNames.of(country) || country}`) }]));
+  airports = new Map(stations.map(([code, name, city, icao, lon, lat, passengers, country, elevation, , , opening]) => [code,
+    { code, name, city, icao, position: [lon, lat], passengers, elevation, opening, total: totals[code], hasTraffic: Boolean(passengers?.[1] || totals[code]?.[0]), links: [], search: searchKey(`${name} ${city} ${countryNames.of(country) || country}`) }]));
   for (const [a, b, source] of reported) {
     const id = pairId(a, b);
     network.set(id, { id, a: airports.get(a), b: airports.get(b), source });
@@ -176,10 +170,10 @@ async function start() {
     route.length = distance(route.a.position, route.b.position);
     route.a.links.push(route); route.b.links.push(route);
   }
-  stage.catalog = [...airports.values()];
+  stage.catalog = [...airports.values()].sort((a, b) => Number(b.hasTraffic) - Number(a.hasTraffic));
   for (const a of stage.catalog) a.links.sort((x, y) => Number(x.source === 'OPENFLIGHTS') - Number(y.source === 'OPENFLIGHTS') || destination(x, a).code.localeCompare(destination(y, a).code));
   const mapLabels = labels.map(([code, name, lon, lat, rank]) => ({ name: code === 'XK' ? 'Kosovo' : code.length === 2 ? countryNames.of(code) || name : name, position: [lon, lat], rank }));
-  const initial = airports.get(new URLSearchParams(location.search).get('airport')?.toUpperCase()) || airports.get('PRG');
+  const initial = airports.get(new URLSearchParams(location.search).get('airport')?.toUpperCase()) || airports.get('LHR');
   scene = globe(byId('globe'), world, mapLabels, pick, initial.position);
   selectAirport(initial, false);
 }
