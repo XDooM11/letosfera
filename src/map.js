@@ -1,20 +1,20 @@
 import { geoDistance, geoGraticule10, geoInterpolate, geoOrthographic, geoPath } from 'd3-geo';
-import { feature } from 'topojson-client';
+import { feature, mesh } from 'topojson-client';
 
 const sphere = { type: 'Sphere' };
 const radians = Math.PI / 180;
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 export const distance = (a, b) => 6371.0088 * geoDistance(a, b);
 export const statRadius = (value, max) => 19 * Math.sqrt(value / max);
-export const ribbonWidth = (count) => 6 * count / 1e6;
+export const ribbonWidth = (count) => 2.4 * count / 1e6;
 
-export function globe(canvas, topology, select) {
+export function globe(canvas, topology, countryLabels, select) {
   const land = feature(topology, topology.objects.land);
+  const borders = mesh(topology, topology.objects.countries, (a, b) => a !== b);
   const grid = geoGraticule10();
   const ctx = canvas.getContext('2d');
   const projection = geoOrthographic().clipAngle(90).precision(.5);
   const path = geoPath(projection, ctx);
-  const aircraftShape = new Path2D('M0 -8 2 -5 2 -1 8 3 8 5 2 3 2 6 4 8 4 9 0 8 -4 9 -4 8 -2 6 -2 3 -8 5 -8 3 -2 -1 -2 -5Z');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let center = [-19, 27];
   let zoom = 1;
@@ -54,19 +54,22 @@ export function globe(canvas, topology, select) {
   }
 
   function routeLine(route, strong) {
-    let active = false;
+    let previous;
     ctx.beginPath();
     for (const [coords, height] of route.arc) {
       const [x, y, visible] = point(coords, height);
-      if (!visible) { active = false; continue; }
-      if (active) ctx.lineTo(x, y);
-      else ctx.moveTo(x, y);
-      active = true;
-      hits.push({ x, y, r: Math.max(5, ribbonWidth(route.passengers || 0) / 2), item: route, priority: 2 });
+      if (!visible) { previous = undefined; continue; }
+      if (previous) {
+        ctx.lineTo(x, y);
+        hits.push({ x, y, previous, r: Math.max(5, ribbonWidth(route.passengers || 0) / 2), item: route, priority: 2 });
+      } else ctx.moveTo(x, y);
+      previous = [x, y];
     }
-    ctx.strokeStyle = strong ? '#ffdb69' : 'rgba(255,195,68,.44)';
-    ctx.lineWidth = route.passengers ? ribbonWidth(route.passengers) : strong ? 4.5 : 2.05;
+    ctx.strokeStyle = route.passengers ? strong ? '#ffdb69' : '#ffc34491' : strong ? '#eee5c2' : '#cabf8b81';
+    ctx.lineWidth = route.passengers ? ribbonWidth(route.passengers) : strong ? 2.2 : 1.15;
+    ctx.setLineDash(route.passengers ? [] : [4, 5]);
     ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   function label(item, x, y, color) {
@@ -81,7 +84,7 @@ export function globe(canvas, topology, select) {
   function draw() {
     pending = 0;
     if (!width || !height || !state) return;
-    const { mode, routes, flights, airports, catalog, selected } = state;
+    const { mode, routes, airports, catalog, selected } = state;
     const [cx, cy] = [width / 2, height * .49];
     const base = Math.min(width * .405, height * .43);
     size = base * zoom;
@@ -95,9 +98,10 @@ export function globe(canvas, topology, select) {
     const continents = ctx.createLinearGradient(cx - size / 2, cy - size, cx + size / 2, cy + size);
     continents.addColorStop(0, '#77775c'); continents.addColorStop(.47, '#545741'); continents.addColorStop(1, '#343829');
     drawShape(land, continents);
-    drawShape(grid, null, '#d6c48b22', 1);
+    if (zoom < 4) drawShape(grid, null, '#d6c48b22', 1);
+    drawShape(borders, null, '#dfd4a669', zoom > 3 ? 1.25 : .85);
 
-    if (mode === 'routes' || mode === 'flows') {
+    if (mode === 'flows') {
       for (const route of routes) if (route !== selected) routeLine(route, false);
       if (selected?.arc) routeLine(selected, true);
     }
@@ -112,58 +116,41 @@ export function globe(canvas, topology, select) {
       if (airportCells.has(cell)) continue;
       airportCells.add(cell);
       ring(x, y, zoom > 2.2 ? 2 : 1.4, '#dfd9ab9e');
-      hits.push({ x, y, r: 4.5, item, priority: mode === 'flights' ? 1.5 : 0 });
+      hits.push({ x, y, r: 4.5, item, priority: 0 });
     }
-    const sectors = new Map();
-    if (mode === 'flights') for (const item of flights) {
-      const [x, y, visible] = point(item.position, .005);
-      if (!visible || x < -20 || x > width + 20 || y < -20 || y > height + 20 || item === selected) continue;
-      const spacing = zoom < 2.3 ? 29 : 14;
-      const key = `${Math.floor(x / spacing)},${Math.floor(y / spacing)}`;
-      if (!sectors.has(key)) sectors.set(key, []);
-      sectors.get(key).push(item);
-    }
-    const aircraft = [];
-    for (const members of sectors.values()) {
-      if (members.length === 1) { aircraft.push(members[0]); continue; }
-      const representative = members[0];
-      const [x, y] = point(representative.position, .005);
-      const r = Math.min(15, 8 + Math.sqrt(members.length));
-      ring(x, y, r, '#3a3120', '#ffd060');
-      ctx.font = '10px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff0bd';
-      ctx.fillText(members.length, x, y + 3.5); ctx.textAlign = 'start';
-      hits.push({ x, y, r, item: { kind: 'cluster', members, position: representative.position }, priority: 1 });
-    }
-    const spots = mode === 'flights' ? [...airports, ...aircraft, ...(selected?.kind === 'flight' ? [selected] : [])] : airports;
     const names = [];
-    for (const item of spots) {
+    for (const item of airports) {
       const chosen = item === selected;
-      const [x, y, visible] = point(item.position, mode === 'flights' ? .005 : 0);
+      const [x, y, visible] = point(item.position);
       if (!visible || x < -24 || x > width + 24 || y < -24 || y > height + 24) continue;
       let r = 5;
-      if (item.kind === 'flight') {
-        ctx.save();
-        ctx.translate(x, y);
-        const [lon, lat] = item.position;
-        const bearing = (item.track ?? 0) * radians;
-        const [tx, ty] = point([lon + Math.sin(bearing) * .06 / Math.max(.15, Math.cos(lat * radians)), lat + Math.cos(bearing) * .06]);
-        ctx.rotate(Math.atan2(ty - y, tx - x) + Math.PI / 2);
-        ctx.scale(chosen ? 1 : .6, chosen ? 1 : .6);
-        ctx.fillStyle = chosen ? '#fff1be' : '#ffc850';
-        ctx.fill(aircraftShape);
-        ctx.restore();
-      } else if (mode === 'routes' || mode === 'flows' || mode === 'flights' || !item[mode]) {
+      if (mode === 'flows' || !item.passengers) {
         ring(x, y, chosen ? 7 : 3.2, chosen ? '#fff1be' : '#dfb35e');
       } else {
-        r = statRadius(item[mode][1], airports[0][mode][1]);
+        r = statRadius(item.passengers[1], airports[0].passengers[1]);
         ring(x, y, r, '#ffc85053', '#f4c769', 2);
       }
       if (chosen) ring(x, y, r + 5, null, '#fff3ba', 2);
-      hits.push({ x, y, r: Math.max(8, r), item, priority: item.kind === 'airport' ? 0 : 1 });
-      if (chosen || (names.length < 6 && width > 640 && (mode === 'routes' || mode === 'flows' ? ['PRG','LHR','JFK','GRU','JNB','DXB','SIN','SYD','HND'].includes(item.code) : mode !== 'flights'))) {
+      hits.push({ x, y, r: Math.max(8, r), item, priority: 0 });
+      if (chosen || (names.length < 7 && width > 640 && (zoom > 4 || mode === 'passengers' || ['PRG','LHR','JFK','GRU','JNB','DXB','SIN','SYD','HND'].includes(item.code)))) {
         if (chosen || !names.some(([nx, ny]) => Math.hypot(x - nx, y - ny) < 70)) names.push([x, y, item]);
       }
     }
+    const taken = names.map(([x, y]) => [x - 6, y - 25, x + 47, y + 7]);
+    ctx.font = `${zoom >= 4 ? 12 : 10}px Inter, sans-serif`;
+    ctx.textAlign = 'center';
+    for (const { name, position, rank } of countryLabels) {
+      if (rank > (zoom >= 7 ? 9 : zoom >= 2.5 ? 5 : 2)) continue;
+      const [x, y, visible] = point(position);
+      const half = ctx.measureText(name).width / 2 + 5;
+      if (!visible || x < half + 10 || x > width - half - 10 || y < 54 || y > height - 31) continue;
+      const box = [x - half, y - 12, x + half, y + 5];
+      if (taken.some(([a, b, c, d]) => a < box[2] && c > box[0] && b < box[3] && d > box[1])) continue;
+      ctx.lineWidth = 2.5; ctx.strokeStyle = '#36372ba6'; ctx.fillStyle = '#f1ead2b5';
+      ctx.strokeText(name, x, y); ctx.fillText(name, x, y);
+      taken.push(box);
+    }
+    ctx.textAlign = 'start';
     for (const [x, y, item] of names) label(item, x, y, item === selected ? '#fff1bb' : '#e9d7a1');
   }
 
@@ -175,7 +162,7 @@ export function globe(canvas, topology, select) {
     schedule();
   }).observe(canvas);
 
-  function changeZoom(multiplier) { zoom = clamp(zoom * multiplier, .72, 4); schedule(); }
+  function changeZoom(multiplier) { cancelAnimationFrame(moving); zoom = clamp(zoom * multiplier, .72, 24); schedule(); }
   function move(dx, dy) {
     cancelAnimationFrame(moving);
     const sensitivity = 118 / Math.max(170, size);
@@ -201,12 +188,17 @@ export function globe(canvas, topology, select) {
   function hitAt(x, y) {
     let closest, score = Infinity, priority = Infinity;
     for (const hit of hits) {
-      const d = Math.hypot(hit.x - x, hit.y - y);
+      const d = hit.previous ? segmentDistance(x, y, ...hit.previous, hit.x, hit.y) : Math.hypot(hit.x - x, hit.y - y);
       if (d < hit.r && (hit.priority < priority || hit.priority === priority && d < score)) {
         closest = hit.item; score = d; priority = hit.priority;
       }
     }
     return closest;
+  }
+  function segmentDistance(x, y, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+    return Math.hypot(ax + t * dx - x, ay + t * dy - y);
   }
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -242,12 +234,12 @@ export function globe(canvas, topology, select) {
   return { update(next) { state = next; schedule(); }, focus, activate(action) {
     if (action === 'reset') focus([-19, 27], 1);
     else changeZoom(action === 'in' ? 1.23 : 1 / 1.23);
-  } };
+  }, focusAirport(coords) { focus(coords, Math.max(1.45, zoom)); } };
 }
 
 export function buildRoute(a, b) {
   const interpolate = geoInterpolate(a.position, b.position);
-  const lift = Math.min(.25, .055 + .13 * interpolate.distance);
+  const lift = Math.min(.24, .20 * interpolate.distance);
   const arc = Array.from({ length: 41 }, (_, i) => [interpolate(i / 40), Math.sin(i / 40 * Math.PI) * lift]);
   return { id: `${a.code}-${b.code}`, a, b, arc, length: distance(a.position, b.position) };
 }

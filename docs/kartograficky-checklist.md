@@ -2,16 +2,13 @@
 
 | Oblast | Zhodnocení |
 | --- | --- |
-| Kompozice | Globus má hlavní vizuální i funkční úlohu. Režimy mění data a legendu. Na telefonu je informační panel pod globem. |
-| Zobrazení | Ortografický pohled na otočnou kouli v souřadnicích WGS 84. Geometrie oblouků má výšku nad povrchem a vykreslení zohledňuje zakrytí koulí. |
-| Podklad | Generalizované obrysy pevnin Natural Earth a tlumená zeměpisná síť. Detail podkladu je určen pro světový a kontinentální pohled. |
-| Trasy | Žluté oblouky zobrazují vybraný archiv přímých spojení. Tloušťka a styl označují stav výběru, počet letů z nich nelze určit. Vzdálenost je ortodromická na kouli. |
-| Stuhy cestujících | Šířka odpovídá počtu cestujících v obou směrech. UK CAA pokrývá mezinárodní dvojice s jedním koncem ve Spojeném království. Průhlednost pomáhá odlišit překryvy. |
-| Výběr letiště | Zvýrazněné i zobecněné body mají přednost před obloukem. Přibližováním se zmenšují buňky, které omezují překryvy letišť. |
-| Letadla | Symboly používají pozorované souřadnice a dostupný směr. Čas a vzorkované pokrytí jsou viditelné, archivní snímky mají vlastní označení. |
-| Statistiky | Plocha kruhů odpovídá počtu cestujících či hmotnosti nákladu. Legendy uvádějí referenční velikosti, jednotku a rok. U obou žebříčků je přesná hodnota dostupná po výběru. |
-| Orientace | Otočení, návrat do výchozího pohledu, volba světových oblastí a popisky vybraných letišť. Proměnlivé měřítko ortografického pohledu se vyjadřuje konkrétní vzdáleností u vybraného spojení. |
-| Přístupnost | Ovládání globu klávesami, zvětšovací tlačítka a výběr přes vyhledávání či seznam. Kamera respektuje omezení animací. |
-| Zdroje a data | Metodika je přímo v aplikaci. Rozlišuje archivní síť, časově označené polohy a roční statistiky ACI 2025. |
+| Kompozice | Globus a paprsky vybraného letiště tvoří hlavní část aplikace. Kliknutím na bod lze přejít z celosvětového pohledu k síti jednoho letiště. Na telefonu je informační panel pod globem. |
+| Zobrazení | Ortografický pohled na otočnou kouli v souřadnicích WGS 84. Výška oblouku je vizuální a zakrytí zeměkoulí se zohledňuje při kreslení. |
+| Podklad a názvy | Natural Earth 1 : 50 000 000. Hranice států jsou tlumené. České popisky se vybírají podle měřítka a kontrolují překryvy. |
+| Toky | Šířka plných stuh je lineárně úměrná počtu cestujících v obou směrech. Legenda uvádí rok, jednotku a referenční šířky. |
+| Archiv | Přerušovaný styl je kvalitativní a odlišuje spojení bez zjištěného objemu za rok 2025. Rozlišení je v legendě a v detailu spojení. |
+| Generalizace | Výchozí zobrazení vybírá toky napříč zdroji. U vybraného letiště se zobrazí všechny dostupné dvojice. Body letišť se slučují v obrazovkové mřížce, která se při přiblížení zmenšuje. |
+| Měřítko a orientace | Zvětšení až 24×, ovládání kamery klávesnicí a návrat ke světovému pohledu. V detailu trasy je uvedená vypočtená ortodromická vzdálenost v kilometrech. |
+| Statistiky a zdroje | Režim Cestující používá plochu kruhu podle počtu cestujících. U letišť a tras jsou uvedené zdroje, chybějící údaje mají samostatný stav. Mapová atribuce je mimo legendu. |
 
-Globus ukazuje prostorový rozsah dálkových spojení a rozdíl mezi geografickým rozložením cestujících a nákladu. U poloh letadel hraje zásadní roli pokrytí snímačů. Oblouk nabídne vzdálenost, která je srovnatelná mezi spoji, zatímco skutečná letová stopa závisí na provozu a podmínkách letu.
+Globus podporuje porovnání rozsahu sítí jednotlivých letišť i interpretaci toků tam, kde existují srovnatelné údaje. Geografická úplnost archivní sítě a úplnost statistik za rok 2025 se liší. Rozdíl je vidět přímo ve značkách a při výběru spojení.

@@ -16,8 +16,8 @@ await Promise.all([
   cp(fromRoot('src/index.html'), fromRoot('dist/index.html')),
   cp(fromRoot('src/brand.svg'), fromRoot('dist/brand.svg')),
   cp(fromRoot('src/styles.css'), fromRoot('dist/styles.css')),
-  ...['airports', 'routes', 'flights', 'flows'].map((name) => cp(fromRoot(`src/data/${name}.json`), fromRoot(`dist/data/${name}.json`))),
-  cp(fromRoot('input/countries-110m.json'), fromRoot('dist/data/world.json')),
+  ...['airports', 'routes', 'flows', 'labels', 'traffic'].map((name) => cp(fromRoot(`src/data/${name}.json`), fromRoot(`dist/data/${name}.json`))),
+  cp(fromRoot('input/countries-50m.json'), fromRoot('dist/data/world.json')),
   ...['latin', 'latin-ext'].flatMap((subset) => [
     cp(fromRoot(`node_modules/@fontsource-variable/inter/files/inter-${subset}-wght-normal.woff2`),
       fromRoot(`dist/assets/inter-${subset}.woff2`)),

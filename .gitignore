@@ -6,4 +6,16 @@ input/runways.csv
 input/routes.dat
 input/caa-int-2025.csv
 input/avia_par_de.tsv.gz
+input/caa-airports-2025.csv
+input/t100-2025.parquet
+input/bitre-citypairs.xlsx
+input/bitre-airports.xlsx
+input/anac-raw.csv
+input/anac-tail.csv
+input/anac-end.csv
+input/anac-*.headers
+input/openflights-airports.dat
+input/wikidata-airport-openings.csv
+input/ne-50m-countries.geojson
+input/.tools/
 __pycache__/

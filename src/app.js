@@ -2,23 +2,36 @@ import { geoInterpolate } from 'd3-geo';
 import { buildRoute, globe, ribbonWidth, statRadius } from './map.js';
 import { byId, escapeHTML as esc, icon, inMillions, integer, searchKey } from './ui.js';
 
-const snapshotURL = 'https://raw.githubusercontent.com/XDooM11/aeroatlas-acart/flight-snapshots/flights.json';
+const sources = {
+  ACI: ['ACI World', 'https://aci.aero/2026/07/15/worlds-busiest-airports-atlanta-holds-asia-climbs-strong-demand-while-asia-pacific-growth-reshape-the-rankings/'],
+  CAA: ['UK CAA', 'https://www.caa.co.uk/data-and-analysis/uk-aviation-market/airports/uk-airport-data/uk-airport-data-2025/annual-2025/'],
+  BTS: ['BTS T-100', 'https://github.com/Unison-Consulting-Inc/AirportData'],
+  BITRE: ['BITRE', 'https://www.bitre.gov.au/sites/default/files/documents/Domestic-Aviation-Activity-2025.pdf'],
+  ANAC: ['ANAC', 'https://www.anac.gov.br/acesso-a-informacao/dados-abertos/areas-de-atuacao/voos-e-operacoes-aereas/dados-estatisticos-do-transporte-aereo/48-dados-estatisticos-do-transporte-aereo'],
+  PRG: ['Letiště Praha', 'https://www.prg.aero/navrat-k-rekordnim-cislum-prazske-letiste-ve-roce-2025-odbavilo-temer-178-milionu-cestujicich'],
+};
+const countryNames = new Intl.DisplayNames(['cs'], { type: 'region' });
+const openingSources = {
+  PRG: ['Letiště Praha', 'https://www.prg.aero/historie-letiste-vaclava-havla-praha'],
+  JFK: ['Port Authority', 'https://www.panynj.gov/content/dam/airports/statistics/statistics-general-info/annual-atr/ATR_2024.pdf#page=7'],
+  SYD: ['Parlament Nového Jižního Walesu', 'https://www.parliament.nsw.gov.au/researchpapers/Documents/options-for-sydneys-second-airport/04-01.pdf#page=7'],
+  HND: ['Tokijská metropolitní správa', 'https://www.toshiseibi.metro.tokyo.lg.jp/documents/d/toshiseibi/pdf_keikaku_chousa_singikai_pdf_tokyotoshizukuri_en_4_02#page=1'],
+};
+const pairId = (a, b) => [a, b].sort().join('-');
 const panel = byId('panel');
 const search = byId('search');
 const results = byId('results');
-const dateFormat = new Intl.DateTimeFormat('cs-CZ', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Prague' });
-const modes = { flows: 'Toky cestujících', routes: 'Trasy', flights: 'Letadla', passengers: 'Cestující', cargo: 'Náklad' };
-const stage = { routes: [], flights: [], airports: [], catalog: [], mode: 'flows', selected: null };
+const stage = { mode: 'flows', selected: null, routes: [], airports: [], catalog: [] };
 let airports = new Map();
-let routes = [];
-let flows = [];
-let flightRegion = '';
-let observations;
-let scene;
+let network = new Map();
+let measured = [];
+let overview = [];
 let queryResults = [];
+let scene;
+let onlyMeasured = false;
 
-async function json(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(9000) });
+async function json(name) {
+  const response = await fetch(`./data/${name}.json`, { signal: AbortSignal.timeout(12000) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }
@@ -27,150 +40,128 @@ function renderIcons() {
   for (const placeholder of document.querySelectorAll('i[data-icon]:empty')) placeholder.innerHTML = icon(placeholder.dataset.icon);
 }
 
-function validReadings(data) {
-  return data && Number.isFinite(Date.parse(data.observedAt)) && Array.isArray(data.coverage) && Array.isArray(data.flights);
+function external(url, text, className = '') {
+  if (!url) return '';
+  return `<a class="${className}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
 }
 
-function setObservations(data) {
-  if (!validReadings(data) || (observations && Date.parse(observations.observedAt) >= Date.parse(data.observedAt))) return;
-  const previous = stage.selected;
-  observations = data;
-  stage.flights = data.flights.map(([code, model, lon, lat, altitude, speed, track, region], i) => ({
-    id: `flight-${i}`, code, model, position: [lon, lat], altitude, speed, track, region, kind: 'flight',
-  }));
-  if (previous?.kind === 'flight') stage.selected = stage.flights.find((a) => a.code === previous.code) || null;
-  if (stage.mode === 'flights') render();
+function sourceLink(key) {
+  return external(sources[key][1], sources[key][0]);
 }
 
-async function updateObservations() {
-  try { setObservations(await json(`${snapshotURL}?window=${Math.floor(Date.now() / 120000)}`)); }
-  catch { /* The bundled observations still carry their original timestamp. */ }
+function routeValue(r) {
+  return r.passengers ? `${r.source === 'BITRE' ? '≈ ' : ''}${integer.format(r.passengers)}` : 'Bez počtu';
 }
 
-function formatValue(value, unit) {
-  return value == null ? '—' : `${integer.format(value)} ${unit}`;
+function routeRow(r, origin) {
+  const other = origin === r.a ? r.b : r.a;
+  const names = origin ? other.city || other.name : `${r.a.city || r.a.name} · ${r.b.city || r.b.name}`;
+  return `<button type="button" class="row" data-route="${r.id}" title="${esc(names)}"><code>${r.a.code} – ${r.b.code}</code><small>${esc(names)}</small><b class="${r.passengers ? '' : 'unmeasured'}">${routeValue(r)}</b></button>`;
 }
 
-function trafficRows(a) {
-  return `<dl class="facts"><div><dt>Cestující 2025</dt><dd>${a.passengers ? integer.format(a.passengers[1]) : 'Mimo Top 20'}</dd></div><div><dt>Náklad 2025</dt><dd>${a.cargo ? formatValue(a.cargo[1], 't') : 'Mimo Top 20'}</dd></div></dl>`;
+function airportFacts(a) {
+  const recent = a.passengers ? [a.passengers[1], 'ACI'] : a.total;
+  const [total, totalSource] = recent || [];
+  const measure = totalSource === 'BITRE' ? 'Vnitrostátní cestující 2025' : totalSource === 'BTS' || totalSource === 'ANAC' ? 'Cestující na úsecích 2025' : 'Cestující 2025';
+  const [openingName, openingLink] = a.opening ? openingSources[a.opening[1]] || ['Wikidata', `https://www.wikidata.org/wiki/${a.opening[1]}`] : [];
+  return `<dl class="facts">
+    <div><dt>Země / území</dt><dd>${esc(countryNames.of(a.country) || a.country)}</dd></div>
+    <div><dt>Otevření letiště</dt><dd>${a.opening ? a.opening[0] : 'Bez ověřeného údaje'}${openingLink ? `<small>${external(openingLink, openingName)}</small>` : ''}</dd></div>
+    <div><dt>${measure}</dt><dd>${total ? `${totalSource === 'BITRE' ? '≈ ' : ''}${integer.format(total)}<small>${sourceLink(totalSource)}</small>` : 'Bez ověřeného údaje'}</dd></div>
+    <div><dt>Nadmořská výška</dt><dd>${a.elevation == null ? '—' : `${integer.format(a.elevation)} m`}</dd></div>
+  </dl><div class="compact">${external(a.website, 'Web letiště', 'chip')}${external(a.wikipedia, 'Historie a informace', 'chip')}</div>`;
 }
 
-function routeRow(route) {
-  return `<button type="button" class="row" data-route="${route.id}"><code>${esc(route.a.code)} – ${esc(route.b.code)}</code><small>${esc(route.a.city || route.a.name)} · ${esc(route.b.city || route.b.name)}</small><b>${route.passengers ? integer.format(route.passengers) : formatValue(Math.round(route.length), 'km')}</b></button>`;
+function airportPanel(a, records) {
+  const total = a.links.length;
+  const count = a.links.filter((r) => r.passengers).length;
+  return `<p class="kicker">Letiště${a.icao ? ` · ${a.icao}` : ''}</p><h1>${a.code}</h1><p>${esc(a.name)}</p>
+    <div class="compact"><button class="chip" type="button" data-clear>Přehled světa</button></div>
+    <h2>Spojení letiště</h2>
+    ${total ? `<p class="sub">${integer.format(total)} v katalogu · ${integer.format(count)} s počtem cestujících za rok 2025</p>
+      ${count && count < total ? `<div class="compact"><button class="chip" type="button" data-filter aria-pressed="${onlyMeasured}">${onlyMeasured ? 'Zobrazit všechna spojení' : 'Jen spojení s počtem'}</button></div>` : ''}
+      <div class="row-list">${records.map((r) => routeRow(r, a)).join('')}</div>` : '<p class="empty">V použitých zdrojích zatím pro toto letiště chybí přímé spojení.</p>'}
+    <h2>O letišti</h2>${airportFacts(a)}`;
 }
 
-function flowPanel() {
-  const a = stage.selected;
-  if (a?.passengers && a.arc) return `<p class="kicker">Tok cestujících · 2025</p><h1>${a.a.code} – ${a.b.code}</h1><p>${esc(a.a.name)}<br>${esc(a.b.name)}</p><div class="meta"><strong>${integer.format(a.passengers)} cestujících</strong><span>Oba směry dohromady · ${formatValue(Math.round(a.length), 'km')}</span></div><div class="compact"><button class="chip" data-airport="${a.a.code}">${a.a.code}</button><button class="chip" data-airport="${a.b.code}">${a.b.code}</button><button class="chip" data-clear>Zpět na toky</button></div>`;
-  const items = a ? flows.filter((route) => route.a === a || route.b === a) : stage.routes;
-  return `<p class="kicker">Mezinárodní doprava z/do Spojeného království</p><h1>${a ? esc(a.code) : 'Toky cestujících'}</h1>
-    <p class="sub">${a ? esc(a.name) : 'Šířka stuhy odpovídá počtu cestujících v obou směrech v roce 2025.'}</p>
-    ${a ? `<div class="compact"><button class="chip" data-clear>Všechny toky</button><button class="chip" data-nearby="${a.code}">Letadla v okolí</button></div>` : `<div class="meta"><strong>${flows.length} doložených dvojic letišť</strong><span>Na globu je ${stage.routes.length} největších toků. Kliknutím na letiště zobrazíte jeho doložené toky.</span></div>`}
-    ${items.length ? `<h2>${a ? 'Doložené toky' : 'Největší toky'}</h2><div class="row-list">${items.map(routeRow).join('')}</div>` : '<p class="empty">Toto letiště nemá ve zpracovaném výběru údaje o toku cestujících.</p>'}
-    ${a ? trafficRows(a) : ''}`;
+function flowPanel(records) {
+  const item = stage.selected;
+  if (item?.a) return `<p class="kicker">${item.passengers ? 'Tok cestujících · 2025' : 'Přímé spojení · archiv 2014'}</p><h1>${item.a.code} – ${item.b.code}</h1><p>${esc(item.a.name)}<br>${esc(item.b.name)}</p>
+    <div class="meta"><strong>${item.passengers ? `${routeValue(item)} cestujících` : 'Počet cestujících pro rok 2025 chybí'}</strong>
+    <span>${item.passengers ? `Oba směry dohromady · ${sourceLink(item.source)}` : 'Doloženo v OpenFlights'}</span><span>${integer.format(Math.round(item.length))} km vzdušnou čarou</span></div>
+    <div class="compact"><button class="chip" data-airport="${item.a.code}">Letiště ${item.a.code}</button><button class="chip" data-airport="${item.b.code}">Letiště ${item.b.code}</button><button class="chip" data-clear>Přehled světa</button></div>`;
+  if (item?.code) return airportPanel(item, records);
+  return `<p class="kicker">Letecká spojení světa</p><h1>Toky cestujících</h1><p class="sub">Vyberte letiště na globu nebo ho vyhledejte. Jeho přímá spojení se rozvinou jako paprsky a šířka žlutých stuh ukáže známé počty cestujících.</p>
+    <div class="meta"><strong>${integer.format(network.size)} dvojic letišť</strong><span>${integer.format(measured.length)} s počtem cestujících za rok 2025</span></div>
+    <h2>Prozkoumat letiště</h2><div class="compact">${['PRG','LHR','JFK','GRU','SYD','HND','JNB'].map((code) => `<button class="chip" data-airport="${code}">${code}</button>`).join('')}</div>
+    <h2>Vybrané toky</h2><div class="row-list">${records.slice(0, 24).map((r) => routeRow(r)).join('')}</div>`;
 }
 
-function routePanel() {
-  const a = stage.selected;
-  if (a?.arc) return `<p class="kicker">Archivní přímé spojení</p><h1>${esc(a.a.code)} – ${esc(a.b.code)}</h1>
-    <p>${esc(a.a.name)}<br>${esc(a.b.name)}</p><div class="meta"><strong>${formatValue(Math.round(a.length), 'km')}</strong> Nejkratší vzdálenost na kouli</div>
-    <p class="sub">Spojení zaznamenané v databázi OpenFlights. Aktuální provoz na trase se může lišit.</p>
-    <div class="compact"><button class="chip" data-airport="${a.a.code}">${a.a.code}</button><button class="chip" data-airport="${a.b.code}">${a.b.code}</button></div><button class="chip" data-clear>Zpět na trasy</button>`;
-  if (a?.kind === 'airport') {
-    const connected = routes.filter((r) => r.a === a || r.b === a).toSorted((x, y) => y.length - x.length);
-    return `<p class="kicker">Letiště · ${esc(a.icao || a.code)}</p><h1>${esc(a.code)}</h1><p>${esc(a.name)}</p>${trafficRows(a)}
-      <button class="primary" data-nearby="${a.code}">${icon('plane')} Letadla v okolí</button><h2>Spojení ve výběru</h2>
-      ${connected.length ? `<div class="row-list">${connected.map(routeRow).join('')}</div>` : '<p class="empty">Toto letiště nemá ve výběru archivních spojení žádnou trasu.</p>'}
-      <div class="compact"><button class="chip" data-clear>Zpět na trasy</button></div>`;
-  }
-  const examples = ['JFK-LHR', 'DXB-SYD', 'CDG-GRU', 'LAX-NRT', 'HKG-LHR', 'JNB-LHR']
-    .map((id) => routes.find((r) => r.id === id)).filter(Boolean);
-  return `<div class="panel-heading"><p class="kicker">Přímá letecká spojení</p><span class="side-icon">${icon('plane')}</span></div>
-    <h1>Letecké trasy</h1><p class="sub">Prozkoumejte spojení mezi letišti a jejich vzdálenost na zeměkouli.</p>
-    <div class="meta"><strong>${routes.length} vybraných spojení</strong><span>Archivní síť OpenFlights · 2014</span></div>
-    <h2>Oblasti</h2><div class="compact"><button class="chip" data-region="-22,31">Atlantik</button><button class="chip" data-region="-164,35">Pacifik</button><button class="chip" data-region="18,46">Evropa</button><button class="chip" data-region="108,20">Asie</button></div>
-    <h2>Vybrané trasy</h2><div class="row-list">${(examples.length >= 5 ? examples : [...examples, ...routes.filter((r) => !examples.includes(r) && r.length > 7500).slice(0, 6 - examples.length)]).map(routeRow).join('')}</div>
-    <button class="primary" data-mode="flights">${icon('plane')} Zobrazit letadla</button>`;
-}
-
-function flightPanel() {
-  const a = stage.selected;
-  const age = observations ? Math.max(0, (Date.now() - Date.parse(observations.observedAt)) / 60000) : Infinity;
-  const stamp = observations ? `<div class="meta"><strong>${age < 75 ? 'Poslední snímek' : 'Archivní snímek'} · ${dateFormat.format(new Date(observations.observedAt))}</strong><span>adsb.lol · ${observations.coverage.length} vzorkovaných oblastí</span></div>` : '';
-  if (a?.kind === 'flight') return `<p class="kicker">Pozorované letadlo</p><h1>${esc(a.code)}</h1><p class="sub">${esc(a.model || 'Typ nezjištěn')} · ${esc(a.region)}</p>${stamp}
-    <dl class="facts"><div><dt>Barometrická výška</dt><dd>${formatValue(a.altitude, 'm')}</dd></div><div><dt>Rychlost vůči zemi</dt><dd>${formatValue(a.speed, 'km/h')}</dd></div><div><dt>Směr letu</dt><dd>${a.track == null ? '—' : `${integer.format(a.track)}°`}</dd></div></dl><button class="chip" data-clear>Zpět na pozorování</button>`;
-  const items = a?.kind === 'cluster' ? a.members : a?.kind === 'airport' ? stage.flights.map((f) => [f, geoInterpolate(a.position, f.position).distance])
-    .filter(([, d]) => d * 6371 <= 450).sort((x, y) => x[1] - y[1]).map(([f]) => f) : flightRegion ? stage.flights.filter((f) => f.region === flightRegion) : stage.flights.slice(0, 30);
-  const scope = a?.kind === 'cluster' ? 'v tomto shluku' : a ? 'do 450 km od letiště' : flightRegion ? 've vybrané oblasti' : 'v celém snímku';
-  return `<p class="kicker">Polohy ze sítě ADS-B</p><h1>${a?.kind === 'cluster' ? 'Letadla ve shluku' : a ? `Okolí ${esc(a.code)}` : 'Letadla ve vzduchu'}</h1>${stamp}
-    ${observations ? `<label class="flight-area">Oblast <select id="flight-region"><option value="">Všechny oblasti</option>${observations.coverage.map((name) => `<option ${name === flightRegion ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>` : ''}
-    <p class="sub">${observations ? `${integer.format(a || flightRegion ? items.length : stage.flights.length)} pozorovaných letadel ${scope}.` : 'Snímek zatím není k dispozici.'} Pokrytí závisí na přijímačích. Číslo na globu značí shluk letadel.</p>
-    ${items.length ? `<h2>Volací znaky</h2><div class="row-list">${items.map((f) => `<button class="row" type="button" data-flight="${f.id}"><code>${esc(f.code)}</code><small>${esc(f.region)}</small><b>${esc(f.model)}</b></button>`).join('')}</div>` : '<p class="empty">V této oblasti snímek neobsahuje žádné letadlo.</p>'}
-    <div class="compact">${a ? '<button class="chip" data-clear>Všechny oblasti</button>' : ''}<a class="chip" href="https://www.adsb.lol/" target="_blank" rel="noopener noreferrer">Živá mapa adsb.lol ${icon('link')}</a></div>`;
-}
-
-function statisticsPanel() {
-  const key = stage.mode;
-  const first = stage.airports[0][key][1];
-  return `<p class="kicker">ACI World · finální údaje</p><h1>${modes[key]} 2025</h1><p class="sub">20 letišť podle ${key === 'cargo' ? 'hmotnosti nákladu a pošty' : 'počtu odbavených cestujících'}.</p>
-    ${stage.selected?.[key] ? `<div class="meta"><strong>${esc(stage.selected.code)} · ${esc(stage.selected.city || stage.selected.name)}</strong><span>${formatValue(stage.selected[key][1], key === 'cargo' ? 't' : 'cestujících')} · ${stage.selected[key][0]}. místo</span></div>` : ''}
-    <h2>Světový žebříček</h2><div class="row-list">${stage.airports.map((a) => `<button class="row stat-row" type="button" data-stat="${a.code}"><code>${a[key][0]}. ${esc(a.code)}</code><small>${esc(a.city || a.name)}</small><b>${key === 'cargo' ? `${inMillions(a[key][1])} t` : inMillions(a[key][1])}</b><span class="strip" style="width:${100 * a[key][1] / first}%" aria-hidden="true"></span></button>`).join('')}</div>`;
+function rankingPanel() {
+  return `<p class="kicker">ACI World · finální údaje</p><h1>Cestující 2025</h1><p class="sub">Dvacet nejrušnějších letišť světa podle počtu cestujících. Vyberte letiště pro detail a jeho spojení.</p>
+    <div class="row-list">${stage.airports.map((a) => `<button class="row stat-row" type="button" data-airport="${a.code}"><code>${a.passengers[0]}. ${a.code}</code><small>${esc(a.city || a.name)}</small><b>${inMillions(a.passengers[1])}</b><span class="strip" style="width:${100 * a.passengers[1] / stage.airports[0].passengers[1]}%" aria-hidden="true"></span></button>`).join('')}</div>`;
 }
 
 function render() {
   const { mode, selected } = stage;
-  const stat = mode === 'passengers' || mode === 'cargo';
-  if (stat) stage.airports = [...airports.values()].filter((a) => a[mode]).sort((a, b) => a[mode][0] - b[mode][0]);
-  else {
-    stage.routes = mode === 'flows' ? selected?.kind === 'airport' ? flows.filter((r) => r.a === selected || r.b === selected) : flows.slice(0, 42) : routes;
-    stage.airports = mode === 'flights' ? [] : [...new Set(stage.routes.flatMap((r) => [r.a, r.b]))];
+  let records = [];
+  if (mode === 'passengers') {
+    stage.routes = [];
+    stage.airports = stage.catalog.filter((a) => a.passengers).sort((a, b) => a.passengers[0] - b.passengers[0]);
+  } else {
+    records = selected?.code ? selected.links.filter((r) => !onlyMeasured || r.passengers) : selected?.a ? [selected] : overview;
+    stage.routes = [...records].reverse().map((r) => {
+      if (!r.arc) { const built = buildRoute(r.a, r.b); r.arc = built.arc; r.length = built.length; }
+      return r;
+    });
+    stage.airports = [...new Set(stage.routes.flatMap((r) => [r.a, r.b]))];
+    if (selected?.code && !stage.airports.includes(selected)) stage.airports.push(selected);
   }
-  if (selected?.kind === 'airport' && !stage.airports.includes(selected)) stage.airports.push(selected);
   for (const button of document.querySelectorAll('.mode [data-mode]')) button.setAttribute('aria-pressed', button.dataset.mode === mode);
-  panel.innerHTML = mode === 'flows' ? flowPanel() : mode === 'routes' ? routePanel() : mode === 'flights' ? flightPanel() : statisticsPanel();
-  byId('legend').innerHTML = mode === 'flows' ? `<b>Cestující za rok 2025</b><div class="ribbon-key">${[.5, 1, 3].map((v) => `<span><i style="height:${ribbonWidth(v * 1e6)}px"></i>${v.toLocaleString('cs-CZ')} mil.</span>`).join('')}</div><span class="airport-key">● Letiště</span>` : stat ? `<b>${modes[mode]} v roce 2025</b><br><span class="symbols">${(mode === 'cargo' ? [1, 3, 5] : [65, 85, 105]).map((v) => {
-    const d = 2 * statRadius(v * 1e6, stage.airports[0][mode][1]);
-    return `<span><i style="width:${d}px;height:${d}px"></i>${v}</span>`;
-  }).join('')}<span>${mode === 'cargo' ? 'mil. t' : 'mil. osob'}</span></span>` : mode === 'routes'
-    ? '<span class="swatch"></span><b>Přímé spojení</b><br><span class="airport-key">● Letiště</span>' : `<b>✈ Letadlo · ⑤ shluk</b>${observations ? ` · ${dateFormat.format(new Date(observations.observedAt))}` : ''}`;
-  byId('map-source').textContent = `Natural Earth · OurAirports · D3 Geo / Canvas · ${mode === 'flows' ? 'UK CAA' : mode === 'routes' ? 'OpenFlights' : mode === 'flights' ? 'adsb.lol' : 'ACI World'}`;
+  panel.innerHTML = mode === 'flows' ? flowPanel(records) : rankingPanel();
+  byId('legend').innerHTML = mode === 'flows' ? `<b>Cestující za rok 2025</b><div class="ribbon-key">${[1, 3, 8].map((v) => `<span><i style="height:${ribbonWidth(v * 1e6)}px"></i>${v} mil.</span>`).join('')}</div><span class="archive-key">Archivní spojení bez počtu</span><br><span class="airport-key">● Letiště</span>`
+    : `<b>Cestující v roce 2025</b><br><span class="symbols">${[65, 85, 105].map((v) => {
+      const d = 2 * statRadius(v * 1e6, stage.airports[0].passengers[1]);
+      return `<span><i style="width:${d}px;height:${d}px"></i>${v}</span>`;
+    }).join('')}<span>mil. osob</span></span>`;
+  byId('map-source').textContent = `Natural Earth · OurAirports · D3 Geo / Canvas · ${mode === 'flows' ? 'Zdroje spojení' : 'ACI World'}`;
   scene.update({ ...stage });
 }
 
-function activate(mode, selected = null, position, scale) {
-  stage.mode = mode;
-  stage.selected = selected;
+function selectAirport(airport) {
+  if (!airport) return;
+  onlyMeasured = false;
+  stage.mode = 'flows';
+  stage.selected = airport;
   render();
-  if (position) scene.focus(position, scale);
+  scene.focusAirport(airport.position);
+  byId('announce').textContent = `Vybráno letiště ${airport.code}.`;
 }
 
 function pick(item) {
   if (!item) return;
-  if (item.arc) activate(item.passengers ? 'flows' : 'routes', item, geoInterpolate(item.a.position, item.b.position)(.5), 1.03);
-  else if (item.kind === 'flight') activate('flights', item, item.position, 1.55);
-  else if (item.kind === 'cluster') activate('flights', item, item.position, 2.8);
-  else activate(stage.mode, item, item.position, 1.45);
+  if (item.code) { selectAirport(item); return; }
+  stage.mode = 'flows';
+  stage.selected = item;
+  render();
+  scene.focus(geoInterpolate(item.a.position, item.b.position)(.5), 1.15);
 }
 
 function searchResults() {
   const term = searchKey(search.value.trim());
-  queryResults = !term ? [] : [...stage.flights, ...airports.values()]
-    .map((a) => [a, searchKey(a.code) === term || a.code === 'PRG' && ['praha','ruzyne'].includes(term) ? 0
-      : searchKey(a.code).startsWith(term) ? 1
-      : a.kind === 'airport' && searchKey(`${a.name} ${a.city} ${a.icao}`).includes(term) ? 2 : 3])
+  queryResults = !term ? [] : stage.catalog.map((a) => [a, searchKey(a.code) === term || searchKey(a.icao) === term || a.code === 'PRG' && ['praha','ruzyne'].includes(term) ? 0
+    : searchKey(a.code).startsWith(term) ? 1 : a.search.includes(term) ? 2 : 3])
     .filter(([, weight]) => weight < 3).sort((a, b) => a[1] - b[1]).slice(0, 9).map(([a]) => a);
   results.hidden = !term;
-  results.innerHTML = queryResults.length ? queryResults.map((a, index) => `<button type="button" data-search="${index}"><strong>${esc(a.code)}</strong><span>${esc(a.name || `${a.model} · ${a.region}`)}</span></button>`).join('') : '<p>Žádný odpovídající výsledek.</p>';
+  results.innerHTML = queryResults.length ? queryResults.map((a, index) => `<button type="button" data-search="${index}"><strong>${a.code}</strong><span>${esc(a.name)}</span></button>`).join('') : '<p>Žádný odpovídající výsledek.</p>';
 }
 
 function chooseSearch(index) {
-  const item = queryResults[index];
-  if (!item) return;
+  const airport = queryResults[index];
+  if (!airport) return;
   results.hidden = true;
   search.value = '';
-  if (item.kind === 'airport') activate(stage.mode, item, item.position, 1.45);
-  else pick(item);
-  byId('announce').textContent = `Vybráno ${item.code}.`;
+  selectAirport(airport);
 }
 
 search.addEventListener('input', searchResults);
@@ -180,13 +171,6 @@ search.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !results.hidden) { event.preventDefault(); chooseSearch(0); }
 });
 search.form.addEventListener('submit', (event) => { event.preventDefault(); if (!results.hidden) chooseSearch(0); });
-panel.addEventListener('change', (event) => {
-  if (event.target.id !== 'flight-region') return;
-  flightRegion = event.target.value;
-  const representative = stage.flights.find((f) => f.region === flightRegion);
-  activate('flights', null, representative?.position || [-19, 27], representative ? 2 : 1);
-  byId('flight-region')?.focus();
-});
 document.addEventListener('click', (event) => {
   if (!search.form.contains(event.target)) results.hidden = true;
   const button = event.target.closest('button');
@@ -194,32 +178,39 @@ document.addEventListener('click', (event) => {
   const d = button.dataset;
   if (button.id === 'sources' || 'openSources' in d) { byId('source-dialog').showModal(); return; }
   if (!scene) return;
-  if (d.mode) { if (d.mode === 'flights') flightRegion = ''; activate(d.mode, null, d.mode === 'flights' ? [-19, 27] : undefined, 1); }
+  if (d.mode || 'clear' in d) { stage.mode = d.mode || 'flows'; stage.selected = null; onlyMeasured = false; render(); scene.activate('reset'); }
   else if (d.action) scene.activate(d.action);
-  else if (d.region) scene.focus(d.region.split(',').map(Number), 1.1);
-  else if (d.route) pick((stage.mode === 'flows' ? flows : routes).find((r) => r.id === d.route));
-  else if (d.flight) pick(stage.flights.find((a) => a.id === d.flight));
-  else if (d.stat) pick(airports.get(d.stat));
-  else if (d.airport) { const a = airports.get(d.airport); activate(stage.mode, a, a.position, 1.45); }
-  else if (d.nearby) { const a = airports.get(d.nearby); activate('flights', a, a.position, 1.5); }
-  else if ('clear' in d) { flightRegion = ''; activate(stage.mode); }
+  else if (d.route) pick(network.get(d.route));
+  else if (d.airport) selectAirport(airports.get(d.airport));
+  else if ('filter' in d) { onlyMeasured = !onlyMeasured; render(); panel.querySelector('[data-filter]')?.focus(); }
   else if ('search' in d) chooseSearch(Number(d.search));
 });
 
 async function start() {
   renderIcons();
-  const [world, stations, links, counts] = await Promise.all(['world', 'airports', 'routes', 'flows'].map((file) => json(`./data/${file}.json`)));
-  airports = new Map(stations.map(([code, name, city, icao, lon, lat, passengers, cargo]) => [code,
-    { code, name, city, icao, position: [lon, lat], passengers, cargo, kind: 'airport' }]));
-  routes = links.map(([a, b]) => buildRoute(airports.get(a), airports.get(b)));
-  flows = counts.map(([a, b, passengers]) => ({ ...buildRoute(airports.get(a), airports.get(b)), passengers }));
+  const [world, labels, stations, archive, counts, totals] = await Promise.all(['world', 'labels', 'airports', 'routes', 'flows', 'traffic'].map(json));
+  airports = new Map(stations.map(([code, name, city, icao, lon, lat, passengers, country, elevation, website, wikipedia, opening]) => [code,
+    { code, name, city, icao, position: [lon, lat], passengers, country, elevation, website, wikipedia, opening, total: totals[code], links: [], search: searchKey(`${name} ${city} ${countryNames.of(country) || country}`) }]));
+  for (const [a, b, passengers, source] of counts) {
+    const id = pairId(a, b);
+    network.set(id, { id, a: airports.get(a), b: airports.get(b), passengers, source });
+  }
+  measured = [...network.values()];
+  if (measured.some((r) => r.source === 'ANAC')) byId('additional-flow-sources').innerHTML = ` · ${sourceLink('ANAC')}`;
+  for (const [a, b, carriers] of archive) {
+    const id = pairId(a, b);
+    if (!network.has(id)) network.set(id, { id, a: airports.get(a), b: airports.get(b), carriers });
+  }
+  for (const route of network.values()) { route.a.links.push(route); route.b.links.push(route); }
   stage.catalog = [...airports.values()];
-  scene = globe(byId('globe'), world, pick);
-  render();
-  const seed = await json('./data/flights.json').catch(() => null);
-  setObservations(seed);
-  updateObservations();
-  setInterval(updateObservations, 120000);
+  for (const a of stage.catalog) a.links.sort((x, y) => (y.passengers || 0) - (x.passengers || 0) || (y.carriers || 0) - (x.carriers || 0));
+  overview = Object.entries({ CAA: 12, BTS: 18, ANAC: 10, BITRE: 10 }).flatMap(([source, limit]) =>
+    measured.filter((r) => r.source === source).slice(0, limit)).sort((a, b) => b.passengers - a.passengers);
+  const mapLabels = labels.map(([code, name, lon, lat, rank]) => ({ name: code === 'XK' ? 'Kosovo' : code.length === 2 ? countryNames.of(code) || name : name, position: [lon, lat], rank }));
+  scene = globe(byId('globe'), world, mapLabels, pick);
+  const initial = airports.get(new URLSearchParams(location.search).get('airport')?.toUpperCase());
+  if (initial) selectAirport(initial);
+  else render();
 }
 
 start().catch((error) => {
