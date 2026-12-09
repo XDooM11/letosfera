@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a111c">
+  <meta name="description" content="Interaktivní atlas světových letišť. Prozkoumejte světové uzly a porovnejte jejich osobní dopravu v letech 2012 a 2025.">
+  <title>Aeroatlas — Světová letiště</title>
+  <link rel="icon" type="image/svg+xml" href="./brand.svg">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#obsah">Přejít k obsahu</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./" aria-label="Aeroatlas, úvodní mapa"><img src="./brand.svg" alt="" width="36" height="36"><span>aeroatlas<span class="brand-dot">.</span></span></a>
+      <nav class="navigation" aria-label="Hlavní navigace">
+        <button type="button" data-view="map" aria-current="page"><i data-icon="globe"></i>Mapa</button>
+        <button type="button" data-view="ranking"><i data-icon="bars"></i>Žebříčky</button>
+        <button type="button" data-view="compare"><i data-icon="compare"></i>Porovnání<span id="compare-badge" hidden></span></button>
+      </nav>
+      <div class="top-actions">
+        <div class="search" id="search">
+          <label for="airport-search" class="sr-only">Hledat letiště podle názvu, města nebo kódu</label>
+          <i data-icon="search"></i><input id="airport-search" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" autocomplete="off" placeholder="Hledat letiště…">
+          <kbd aria-hidden="true">/</kbd><div id="search-results" class="search-results" role="listbox" aria-label="Výsledky vyhledávání" hidden></div>
+        </div>
+        <button type="button" class="source-button" data-sources><i data-icon="info"></i><span>Zdroje</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="obsah" class="page" tabindex="-1">
+    <div class="intro">
+      <div><p class="eyebrow" id="view-kicker">GLOBÁLNÍ ATLAS LETECKÉ DOPRAVY</p><h1 id="page-title">Světová letiště</h1><p id="page-desc">Prozkoumejte světové uzly a porovnejte jejich osobní dopravu.</p></div>
+      <dl class="headline-metrics" id="headline-metrics" aria-label="Rozsah katalogu">
+        <div><dt>Letišť v katalogu</dt><dd id="metric-airports">—</dd></div>
+        <div><dt>Zemí a území</dt><dd id="metric-countries">—</dd></div>
+        <div><dt>Provozní statistiky</dt><dd>2012 <span class="metric-separator">/</span> 2025</dd></div>
+      </dl>
+    </div>
+
+    <div id="load-error" class="notice" role="alert" hidden><h2>Data se nepodařilo načíst</h2><p>Obnovte stránku a zkuste to znovu.</p><button type="button" class="button" data-reload>Obnovit stránku</button></div>
+    <div id="working" role="status" class="loading">Načítám mapu a katalog letišť…</div>
+
+    <section class="workspace" id="map-view" aria-label="Mapa letišť" hidden>
+      <section class="map-panel" aria-labelledby="map-title">
+        <div class="map-toolbar">
+          <div class="map-title"><span class="toolbar-icon"><i data-icon="globe"></i></span><h2 id="map-title">Mapa světa</h2></div>
+          <div class="map-filters">
+            <label class="select-control"><span class="sr-only">Kontinent na mapě</span><i data-icon="pin"></i><select id="map-region" data-region></select><i data-icon="chevron"></i></label>
+            <label class="select-control"><span class="sr-only">Kategorie letiště</span><select id="map-type"></select><i data-icon="chevron"></i></label>
+          </div>
+        </div>
+        <div class="map-frame" id="map-frame">
+          <div id="geo-map" class="geo-map" tabindex="0" role="region" aria-label="Interaktivní mapa. Šipky posouvají mapu, plus a minus mění přiblížení. Letiště lze vybrat také vyhledáváním."></div>
+          <p id="map-no-results" class="map-message" role="status" hidden>Filtr neobsahuje žádná letiště.</p>
+          <div class="map-tools" aria-label="Nástroje mapy">
+            <div class="tool-stack"><button data-map-action="in" type="button" title="Přiblížit" aria-label="Přiblížit"><i data-icon="plus"></i></button><button data-map-action="out" type="button" title="Oddálit" aria-label="Oddálit"><i data-icon="minus"></i></button></div>
+            <div class="tool-stack"><button data-map-action="reset" type="button" title="Celý svět" aria-label="Zobrazit celý svět"><i data-icon="target"></i></button></div>
+            <div class="tool-stack"><button id="layers-button" type="button" title="Vrstvy mapy" aria-label="Vrstvy mapy" aria-controls="layers-popover" aria-expanded="false"><i data-icon="layers"></i></button></div>
+          </div>
+          <div class="layers-popover" id="layers-popover" hidden>
+            <h3>Vrstvy mapy</h3>
+            <label><input id="layer-traffic" type="checkbox" checked> Počet cestujících</label>
+            <label><input id="layer-airports" type="checkbox" checked> Katalog letišť</label>
+            <label><input id="layer-grid" type="checkbox" checked> Zeměpisná síť</label>
+            <label><input id="layer-borders" type="checkbox" checked> Hranice států</label>
+          </div>
+          <div id="map-legend" class="map-legend" aria-label="Legenda mapy"></div>
+          <div id="map-scale" class="map-scale" title="Přibližné lokální měřítko ve středu zobrazení" hidden><span></span><b></b></div>
+        </div>
+        <div class="map-caption"><span><i data-icon="globe"></i>Equal Earth <span class="caption-secondary">· WGS 84</span></span><span id="map-inventory"></span><button type="button" data-sources>Natural Earth · OurAirports</button></div>
+      </section>
+      <aside class="sidebar" id="map-sidebar" aria-label="Žebříček a detail letiště"></aside>
+    </section>
+
+    <section id="ranking-view" aria-labelledby="page-title" hidden></section>
+    <section id="compare-view" aria-labelledby="page-title" hidden></section>
+
+    <footer class="footer"><span>Projekt ACART · Katedra geoinformatiky PřF UP v Olomouci</span><button type="button" data-sources>Zdroje a metodika</button></footer>
+  </main>
+
+  <dialog id="source-dialog" class="source-dialog" aria-labelledby="sources-title">
+    <div class="dialog-header"><div><p class="eyebrow">AEROATLAS</p><h2 id="sources-title">Zdroje a metodika</h2></div><form method="dialog"><button type="submit" class="icon-button" aria-label="Zavřít zdroje"><i data-icon="close"></i></button></form></div>
+    <div class="dialog-body">
+      <section><h3>Katalog a podklad</h3><p><a href="https://ourairports.com/data/" target="_blank" rel="noopener noreferrer">OurAirports</a> · snímek <span id="source-date">9. 12. 2026</span>. Velká a střední pozemní letiště a malá pozemní letiště s pravidelnou dopravou. Údaje o kategoriích, kódech, výšce i drahách pocházejí z komunitní databáze. Dráhy jsou schematické.</p><p><a href="https://www.naturalearthdata.com/downloads/110m-cultural-vectors/" target="_blank" rel="noopener noreferrer">Natural Earth</a> · zjednodušený podklad 1 : 110 000 000 s hranicemi podle faktické správy. <a href="https://equal-earth.com/equal-earth-projection.html" target="_blank" rel="noopener noreferrer">Equal Earth</a> zachovává plochu. Grafické měřítko platí přibližně pro střed právě zobrazené mapy.</p></section>
+      <section><h3>Počet cestujících</h3><p><a href="https://aci.aero/2026/07/15/worlds-busiest-airports-atlanta-holds-asia-climbs-strong-demand-while-asia-pacific-growth-reshape-the-rankings/" target="_blank" rel="noopener noreferrer">ACI World · 2025</a> · finální žebříček 20 letišť, vydaný 15. 7. 2026.</p><p><a href="https://www.portauthoritybuilds.com/content/dam/airports/statistics/statistics-general-info/annual-atr/ATR2012.pdf#page=33" target="_blank" rel="noopener noreferrer">ACI / Port Authority · 2012</a> · prvních 25 letišť. Původní školní CSV jsme porovnali s ročenkou a použili její přesné počty. Madrid měl 45,18 mil. cestujících. Istanbulsko-atatürkské letiště z historického žebříčku a dnešní Istanbul Airport jsou dvě odlišná letiště.</p><p>Plocha kruhu je přímo úměrná počtu cestujících. U letišť mimo daný žebříček hodnota chybí. Při oddálení se blízké značky katalogu slučují výběrem reprezentanta buňky, provozní kruhy se ponechávají všechny.</p></section>
+      <section><h3>Aktuální lety</h3><p>U letišť s kódem IATA lze otevřít přehled na <a href="https://www.flightradar24.com/" target="_blank" rel="noopener noreferrer">Flightradar24</a>. <a href="https://fr24api.flightradar24.com/docs/getting-started" target="_blank" rel="noopener noreferrer">API Flightradar24</a> vyžaduje API klíč a má kreditní limity. Pro provozní integraci <a href="https://opensky-network.org/about/terms-of-use" target="_blank" rel="noopener noreferrer">OpenSky Network</a> je potřeba písemná licence. Propojovací čára v atlasu ukazuje vzdušnou vzdálenost mezi vybranými letišti.</p></section>
+      <p class="dialog-credit">Projekt vytvořen v rámci předmětu ACART na Katedře geoinformatiky, Přírodovědecká fakulta, Univerzita Palackého v Olomouci. <a href="./licenses.txt" target="_blank" rel="noopener noreferrer">Licence knihoven a písem</a>.</p>
+    </div>
+  </dialog>
+  <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+</body>
+</html>
