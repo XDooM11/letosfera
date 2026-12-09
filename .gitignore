@@ -18,4 +18,8 @@ input/openflights-airports.dat
 input/wikidata-airport-openings.csv
 input/ne-50m-countries.geojson
 input/.tools/
+input/eurostat-2025.json
+input/statcan-airports.zip
+input/caac-2025.xlsx
+input/mlit-2025.xlsx
 __pycache__/

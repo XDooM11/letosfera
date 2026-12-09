@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#1a1b16">
-  <meta name="description" content="Toky cestujících, přímá letecká spojení a detaily letišť na interaktivním 3D globu.">
+  <meta name="description" content="Přímá letecká spojení a detaily letišť na interaktivním 3D globu.">
   <title>LETosféra</title>
   <link rel="icon" href="./brand.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
@@ -20,29 +20,25 @@
     <div class="layout">
       <section class="globe" id="scene" aria-label="Interaktivní 3D globus">
         <canvas id="globe" tabindex="0" aria-label="3D globus. Tažením nebo šipkami otáčíte, plus a minus mění přiblížení."></canvas>
-        <div class="mode" role="group" aria-label="Obsah globu">
-          <button type="button" data-mode="flows" aria-pressed="true">Toky</button>
-          <button type="button" data-mode="passengers" aria-pressed="false">Cestující</button>
-        </div>
         <div class="controls" role="group" aria-label="Ovládání globu">
           <button type="button" data-action="in" title="Přiblížit" aria-label="Přiblížit"><i data-icon="plus"></i></button>
           <button type="button" data-action="out" title="Oddálit" aria-label="Oddálit"><i data-icon="minus"></i></button>
-          <button type="button" data-action="reset" title="Výchozí pohled" aria-label="Výchozí pohled"><i data-icon="target"></i></button>
+          <button type="button" data-action="reset" title="Oddálit na celý svět" aria-label="Oddálit na celý svět"><i data-icon="target"></i></button>
         </div>
-        <div id="legend" class="legend"></div>
-        <button type="button" id="map-source" class="projection" data-open-sources>Natural Earth · OurAirports · D3 Geo / Canvas</button>
+        <div class="legend"><span class="swatch"></span>Přímé spojení <span class="legend-airport">● Letiště</span></div>
       </section>
       <aside class="panel" id="panel" aria-label="Letecký provoz">
         <p id="status" role="status">Načítám globus a síť letišť…</p>
       </aside>
     </div>
-    <footer><span>ACART · Katedra geoinformatiky PřF UP v Olomouci</span><button type="button" data-open-sources>Zdroje a metodika</button></footer>
+    <footer>ACART · Katedra geoinformatiky PřF UP v Olomouci</footer>
   </main>
   <dialog id="source-dialog" aria-labelledby="source-title">
     <header><h2 id="source-title">Zdroje a metodika</h2><form method="dialog"><button type="submit" aria-label="Zavřít"><i data-icon="close"></i></button></form></header>
-    <section><h3>Toky cestujících 2025</h3><p>Plné stuhy mají šířku podle počtu cestujících na přímém úseku v obou směrech. Zdroje mají různý územní a provozní rozsah. Při překryvu se použije jediná hodnota a zdroj je uveden u každého toku. <a href="https://www.caa.co.uk/data-and-analysis/uk-aviation-market/airports/uk-airport-data/uk-airport-data-2025/annual-2025/">UK CAA</a> · <a href="https://github.com/Unison-Consulting-Inc/AirportData">BTS T-100 / AirportData</a> · <a href="https://www.bitre.gov.au/sites/default/files/documents/Domestic-Aviation-Activity-2025.pdf">BITRE</a><span id="additional-flow-sources"></span></p></section>
-    <section><h3>Přímá spojení z archivu</h3><p>Přerušované oblouky označují dvojice doložené v OpenFlights kolem června 2014, ke kterým chybí počet za rok 2025. Někde už spojení nemusí fungovat. Křivky znázorňují nejkratší vzdálenost na kouli. <a href="https://openflights.org/data.php">OpenFlights · ODbL</a></p></section>
-    <section><h3>Detaily letišť a podklad</h3><p>Údaje o ročním provozu čerpají mimo jiné z ACI a národních statistik. Rok otevření pochází z Wikidat nebo z webu letiště. Katalog poskytuje OurAirports. Hranice Natural Earth odpovídají faktické správě a podkladu 1 : 50 000 000. Česká jména vycházejí z jazykových dat prohlížeče. Vykreslení využívá D3 Geo a HTML Canvas.</p><p><a href="https://aci.aero/2026/07/15/worlds-busiest-airports-atlanta-holds-asia-climbs-strong-demand-while-asia-pacific-growth-reshape-the-rankings/">ACI World 2025</a> · <a href="https://www.wikidata.org/wiki/Wikidata:Licensing">Wikidata</a> · <a href="https://ourairports.com/data/">OurAirports</a> · <a href="https://www.naturalearthdata.com/">Natural Earth</a> · <a href="https://d3js.org/d3-geo">D3 Geo</a> · <a href="./licenses.txt">Licence knihoven a písem</a></p></section>
+    <section><h3>Přímé linky</h3><p>Linka vznikne mezi dvěma letišti na doloženém přímém úseku. Katalog sjednocuje oba směry. Zdroj a období se zobrazí po výběru linky. Některé spoje se od data zveřejnění mohly změnit. Vzdálenost se počítá po povrchu koule.</p>
+      <ul><li><a href="https://www.caa.co.uk/data-and-analysis/uk-aviation-market/airports/uk-airport-data/uk-airport-data-2025/annual-2025/">UK CAA, tabulka 12.1</a> · mezinárodní britské spoje, 2025</li><li><a href="https://github.com/Unison-Consulting-Inc/AirportData">BTS T-100 / AirportData</a> · americké vnitrostátní a mezinárodní úseky, 2025</li><li><a href="https://www.anac.gov.br/acesso-a-informacao/dados-abertos/areas-de-atuacao/voos-e-operacoes-aereas/dados-estatisticos-do-transporte-aereo/48-dados-estatisticos-do-transporte-aereo">ANAC, Dados Estatísticos do Transporte Aéreo</a> · brazilské úseky, 2025</li><li><a href="https://www.bitre.gov.au/sites/default/files/documents/Domestic-Aviation-Activity-2025.pdf#page=9">BITRE, tabulka 1</a> · vybrané australské vnitrostátní spoje, 2025</li><li><a href="https://openflights.org/data.php">OpenFlights · ODbL</a> · celosvětový archiv přímých spojení kolem června 2014</li></ul></section>
+    <section><h3>Údaje o letištích</h3><p>Katalog poskytuje <a href="https://ourairports.com/data/">OurAirports</a>, rok otevření čerpá z <a href="https://www.wikidata.org/wiki/Wikidata:Licensing">Wikidat</a> a oficiálních materiálů. Roční statistiku uvádíme s konkrétním zdrojem a rozsahem. Kromě zdrojů výše používáme <a href="https://aci.aero/2026/07/15/worlds-busiest-airports-atlanta-holds-asia-climbs-strong-demand-while-asia-pacific-growth-reshape-the-rankings/">ACI World</a>, <a href="https://ec.europa.eu/eurostat/databrowser/view/avia_paoa/default/table">Eurostat</a>, <a href="https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=2310025301">Statistics Canada</a>, <a href="https://www.caac.gov.cn/PHONE/XXGK_17/XXGK/TJSJ/202602/t20260226_230119.html">čínský úřad CAAC</a>, <a href="https://www.mlit.go.jp/koku/15_bf_000185.html">japonské ministerstvo dopravy</a> a <a href="https://www.prg.aero/navrat-k-rekordnim-cislum-prazske-letiste-ve-roce-2025-odbavilo-temer-178-milionu-cestujicich">Letiště Praha</a>.</p></section>
+    <section><h3>Mapový podklad</h3><p><a href="https://www.naturalearthdata.com/">Natural Earth</a> dodává pevniny a hranice podle faktické správy v měřítkové úrovni 1 : 50 000 000. Ortografické vykreslení využívá <a href="https://d3js.org/d3-geo">D3 Geo</a>, <a href="https://github.com/topojson/topojson-client">TopoJSON Client</a> a HTML Canvas. <a href="./licenses.txt">Licence knihoven a písem</a>.</p></section>
   </dialog>
   <div id="announce" class="sr" role="status"></div>
 </body>

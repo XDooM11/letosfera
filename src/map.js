@@ -5,10 +5,7 @@ const sphere = { type: 'Sphere' };
 const radians = Math.PI / 180;
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 export const distance = (a, b) => 6371.0088 * geoDistance(a, b);
-export const statRadius = (value, max) => 19 * Math.sqrt(value / max);
-export const ribbonWidth = (count) => 2.4 * count / 1e6;
-
-export function globe(canvas, topology, countryLabels, select) {
+export function globe(canvas, topology, countryLabels, select, initialPosition) {
   const land = feature(topology, topology.objects.land);
   const borders = mesh(topology, topology.objects.countries, (a, b) => a !== b);
   const grid = geoGraticule10();
@@ -16,8 +13,8 @@ export function globe(canvas, topology, countryLabels, select) {
   const projection = geoOrthographic().clipAngle(90).precision(.5);
   const path = geoPath(projection, ctx);
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  let center = [-19, 27];
-  let zoom = 1;
+  let center = initialPosition;
+  let zoom = window.innerWidth <= 650 ? 3.65 : 5;
   let width = 0;
   let height = 0;
   let size = 0;
@@ -61,15 +58,13 @@ export function globe(canvas, topology, countryLabels, select) {
       if (!visible) { previous = undefined; continue; }
       if (previous) {
         ctx.lineTo(x, y);
-        hits.push({ x, y, previous, r: Math.max(5, ribbonWidth(route.passengers || 0) / 2), item: route, priority: 2 });
+        hits.push({ x, y, previous, r: 5, item: route, priority: 2 });
       } else ctx.moveTo(x, y);
       previous = [x, y];
     }
-    ctx.strokeStyle = route.passengers ? strong ? '#ffdb69' : '#ffc34491' : strong ? '#eee5c2' : '#cabf8b81';
-    ctx.lineWidth = route.passengers ? ribbonWidth(route.passengers) : strong ? 2.2 : 1.15;
-    ctx.setLineDash(route.passengers ? [] : [4, 5]);
+    ctx.strokeStyle = strong ? '#ffe49a' : '#ffcb5ca6';
+    ctx.lineWidth = strong ? 3 : 1.55;
     ctx.stroke();
-    ctx.setLineDash([]);
   }
 
   function label(item, x, y, color) {
@@ -84,7 +79,7 @@ export function globe(canvas, topology, countryLabels, select) {
   function draw() {
     pending = 0;
     if (!width || !height || !state) return;
-    const { mode, routes, airports, catalog, selected } = state;
+    const { routes, airports, catalog, selected, activeRoute } = state;
     const [cx, cy] = [width / 2, height * .49];
     const base = Math.min(width * .405, height * .43);
     size = base * zoom;
@@ -101,10 +96,8 @@ export function globe(canvas, topology, countryLabels, select) {
     if (zoom < 4) drawShape(grid, null, '#d6c48b22', 1);
     drawShape(borders, null, '#dfd4a669', zoom > 3 ? 1.25 : .85);
 
-    if (mode === 'flows') {
-      for (const route of routes) if (route !== selected) routeLine(route, false);
-      if (selected?.arc) routeLine(selected, true);
-    }
+    for (const route of routes) if (route !== activeRoute) routeLine(route, false);
+    if (activeRoute) routeLine(activeRoute, true);
     const featured = new Set(airports);
     const airportCells = new Set();
     const dotSpacing = zoom < 1.5 ? 13 : zoom < 3 ? 9 : 6;
@@ -123,16 +116,10 @@ export function globe(canvas, topology, countryLabels, select) {
       const chosen = item === selected;
       const [x, y, visible] = point(item.position);
       if (!visible || x < -24 || x > width + 24 || y < -24 || y > height + 24) continue;
-      let r = 5;
-      if (mode === 'flows' || !item.passengers) {
-        ring(x, y, chosen ? 7 : 3.2, chosen ? '#fff1be' : '#dfb35e');
-      } else {
-        r = statRadius(item.passengers[1], airports[0].passengers[1]);
-        ring(x, y, r, '#ffc85053', '#f4c769', 2);
-      }
-      if (chosen) ring(x, y, r + 5, null, '#fff3ba', 2);
-      hits.push({ x, y, r: Math.max(8, r), item, priority: 0 });
-      if (chosen || (names.length < 7 && width > 640 && (zoom > 4 || mode === 'passengers' || ['PRG','LHR','JFK','GRU','JNB','DXB','SIN','SYD','HND'].includes(item.code)))) {
+      ring(x, y, chosen ? 7 : 3.2, chosen ? '#fff1be' : '#dfb35e');
+      if (chosen) ring(x, y, 10, null, '#fff3ba', 2);
+      hits.push({ x, y, r: 8, item, priority: 0 });
+      if (chosen || (names.length < 7 && width > 640 && (zoom > 4 || ['PRG','LHR','JFK','GRU','JNB','DXB','SIN','SYD','HND'].includes(item.code)))) {
         if (chosen || !names.some(([nx, ny]) => Math.hypot(x - nx, y - ny) < 70)) names.push([x, y, item]);
       }
     }
@@ -234,7 +221,7 @@ export function globe(canvas, topology, countryLabels, select) {
   return { update(next) { state = next; schedule(); }, focus, activate(action) {
     if (action === 'reset') focus([-19, 27], 1);
     else changeZoom(action === 'in' ? 1.23 : 1 / 1.23);
-  }, focusAirport(coords) { focus(coords, Math.max(1.45, zoom)); } };
+  }, focusAirport(coords) { focus(coords, clamp(zoom, 3.3, 5)); } };
 }
 
 export function buildRoute(a, b) {
