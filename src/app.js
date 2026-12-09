@@ -1,386 +1,200 @@
-import { makeMap } from './map.js';
-import { byId, escapeHTML as esc, icon, integer, regions, searchKey, typeNames } from './ui.js';
-import { comparison, detail, legend, rankingTable, regionOptions, shortlist } from './views.js';
+import { geoInterpolate } from 'd3-geo';
+import { buildRoute, globe, statRadius } from './map.js';
+import { byId, escapeHTML as esc, icon, inMillions, integer, searchKey } from './ui.js';
 
-const pages = {
-  map: ['GLOBÁLNÍ ATLAS LETECKÉ DOPRAVY', 'Světová letiště', 'Prozkoumejte světové uzly a porovnejte jejich osobní dopravu.'],
-  ranking: ['OSOBNÍ LETECKÁ DOPRAVA', 'Žebříčky letišť', 'Nejrušnější letiště světa podle počtu odbavených cestujících.'],
-  compare: ['SROVNÁNÍ LETIŠŤ', 'Porovnání letišť', 'Porovnejte statistiky, dráhy a vzdušnou vzdálenost mezi dvěma letišti.'],
-};
-const formats = new Intl.DisplayNames(['cs'], { type: 'region' });
-const counts = { 2025: 20, 2012: 25 };
-const typeOptions = { ...typeNames };
-const layerKeys = ['traffic', 'airports', 'grid', 'borders'];
-const search = byId('airport-search');
-const results = byId('search-results');
-const mapSelector = byId('map-region');
-const typeSelector = byId('map-type');
-const state = { view: 'map', year: 2025, region: '', type: '', airportId: '', compareIds: [], filtered: [],
-  layers: Object.fromEntries(layerKeys.map((key) => [key, true])) };
-let airports = [];
-let byAirport = new Map();
-let runwayData;
-let runwaysPending = false;
-let runwayLoad;
-let map;
-let searchMatches = [];
-let searchIndex = -1;
+const snapshotURL = 'https://raw.githubusercontent.com/XDooM11/aeroatlas-acart/flight-snapshots/flights.json';
+const panel = byId('panel');
+const search = byId('search');
+const results = byId('results');
+const dateFormat = new Intl.DateTimeFormat('cs-CZ', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Prague' });
+const modes = { routes: 'Trasy', flights: 'Letadla', passengers: 'Cestující', cargo: 'Náklad' };
+const stage = { routes: [], flights: [], airports: [], mode: 'routes', selected: null };
+let airports = new Map();
+let routes = [];
+let observations;
+let scene;
+let queryResults = [];
 
-function renderIcons(scope = document) {
-  for (const placeholder of scope.querySelectorAll('i[data-icon]')) {
-    if (!placeholder.firstElementChild) placeholder.innerHTML = icon(placeholder.dataset.icon);
-  }
-}
-
-async function loadJSON(file) {
-  const response = await fetch(`./data/${file}.json`);
-  if (!response.ok) throw new Error(`Data ${file}: HTTP ${response.status}`);
+async function json(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(9000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }
 
-function announce(message) { byId('announcement').textContent = message; }
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-function airportFromCode(value) {
-  const code = value?.toUpperCase();
-  return byAirport.get(code) || (code ? airports.find((a) => a.iata === code || a.icao === code) : undefined);
+function renderIcons() {
+  for (const placeholder of document.querySelectorAll('i[data-icon]:empty')) placeholder.innerHTML = icon(placeholder.dataset.icon);
 }
 
-function readLocation() {
-  const query = new URLSearchParams(location.search);
-  state.view = Object.hasOwn(pages, query.get('view')) ? query.get('view') : 'map';
-  state.year = query.get('year') === '2012' ? 2012 : 2025;
-  state.region = Object.hasOwn(regions, query.get('region')) ? query.get('region') : '';
-  state.type = Object.hasOwn(typeOptions, query.get('type')) ? query.get('type') : '';
-  state.airportId = airportFromCode(query.get('airport'))?.id || '';
-  state.compareIds = [...new Set((query.get('pair') || '').split(',').map((code) => airportFromCode(code)?.id).filter(Boolean))].slice(0, 2);
-  const layers = query.get('layers');
-  state.layers = Object.fromEntries(layerKeys.map((key) => [key, layers === null || layers.split(',').includes(key)]));
+function validReadings(data) {
+  return data && Number.isFinite(Date.parse(data.observedAt)) && Array.isArray(data.coverage) && Array.isArray(data.flights);
 }
 
-function syncLocation() {
-  const url = new URL(location.href);
-  for (const [key, value] of Object.entries({ view: state.view === 'map' ? '' : state.view,
-    year: state.year === 2025 ? '' : state.year, region: state.region, type: state.type,
-    airport: state.airportId, pair: state.compareIds.join(','),
-  })) {
-    if (value) url.searchParams.set(key, value);
-    else url.searchParams.delete(key);
+function setObservations(data) {
+  if (!validReadings(data) || (observations && Date.parse(observations.observedAt) >= Date.parse(data.observedAt))) return;
+  const previous = stage.selected;
+  observations = data;
+  stage.flights = data.flights.map(([code, model, lon, lat, altitude, speed, track, region], i) => ({
+    id: `flight-${i}`, code, model, position: [lon, lat], altitude, speed, track, region, kind: 'flight',
+  }));
+  if (previous?.kind === 'flight') stage.selected = stage.flights.find((a) => a.code === previous.code) || null;
+  if (stage.mode === 'flights') render();
+}
+
+async function updateObservations() {
+  try { setObservations(await json(`${snapshotURL}?window=${Math.floor(Date.now() / 120000)}`)); }
+  catch { /* The bundled observations still carry their original timestamp. */ }
+}
+
+function formatValue(value, unit) {
+  return value == null ? '—' : `${integer.format(value)} ${unit}`;
+}
+
+function trafficRows(a) {
+  return `<dl class="facts"><div><dt>Cestující 2025</dt><dd>${a.passengers ? integer.format(a.passengers[1]) : 'Mimo Top 20'}</dd></div><div><dt>Náklad 2025</dt><dd>${a.cargo ? formatValue(a.cargo[1], 't') : 'Mimo Top 20'}</dd></div></dl>`;
+}
+
+function routeRow(route) {
+  return `<button type="button" class="row" data-route="${route.id}"><code>${esc(route.a.code)} – ${esc(route.b.code)}</code><small>${esc(route.a.city || route.a.name)} · ${esc(route.b.city || route.b.name)}</small><b>${formatValue(Math.round(route.length), 'km')}</b></button>`;
+}
+
+function routePanel() {
+  const a = stage.selected;
+  if (a?.arc) return `<p class="kicker">Archivní přímé spojení</p><h1>${esc(a.a.code)} – ${esc(a.b.code)}</h1>
+    <p>${esc(a.a.name)}<br>${esc(a.b.name)}</p><div class="meta"><strong>${formatValue(Math.round(a.length), 'km')}</strong> Nejkratší vzdálenost na kouli</div>
+    <p class="sub">Spojení zaznamenané v databázi OpenFlights. Aktuální provoz na trase se může lišit.</p>
+    <div class="compact"><button class="chip" data-airport="${a.a.code}">${a.a.code}</button><button class="chip" data-airport="${a.b.code}">${a.b.code}</button></div><button class="chip" data-clear>Zpět na trasy</button>`;
+  if (a?.kind === 'airport') {
+    const connected = routes.filter((r) => r.a === a || r.b === a).toSorted((x, y) => y.length - x.length);
+    return `<p class="kicker">Letiště · ${esc(a.icao || a.code)}</p><h1>${esc(a.code)}</h1><p>${esc(a.name)}</p>${trafficRows(a)}
+      <button class="primary" data-nearby="${a.code}">${icon('plane')} Letadla v okolí</button><h2>Spojení ve výběru</h2>
+      ${connected.length ? `<div class="row-list">${connected.map(routeRow).join('')}</div>` : '<p class="empty">Toto letiště nemá ve výběru archivních spojení žádnou trasu.</p>'}
+      <div class="compact"><button class="chip" data-clear>Zpět na trasy</button></div>`;
   }
-  const visibleLayers = layerKeys.filter((key) => state.layers[key]);
-  if (visibleLayers.length === layerKeys.length) url.searchParams.delete('layers');
-  else url.searchParams.set('layers', visibleLayers.join(','));
-  history.replaceState(null, '', url);
+  const examples = ['JFK-LHR', 'DXB-SYD', 'CDG-GRU', 'LAX-NRT', 'HKG-LHR', 'JNB-LHR']
+    .map((id) => routes.find((r) => r.id === id)).filter(Boolean);
+  return `<div class="panel-heading"><p class="kicker">Přímá letecká spojení</p><span class="side-icon">${icon('plane')}</span></div>
+    <h1>Letecké trasy</h1><p class="sub">Prozkoumejte spojení mezi letišti a jejich vzdálenost na zeměkouli.</p>
+    <div class="meta"><strong>${routes.length} vybraných spojení</strong><span>Archivní síť OpenFlights · 2014</span></div>
+    <h2>Oblasti</h2><div class="compact"><button class="chip" data-region="-22,31">Atlantik</button><button class="chip" data-region="-164,35">Pacifik</button><button class="chip" data-region="18,46">Evropa</button><button class="chip" data-region="108,20">Asie</button></div>
+    <h2>Vybrané trasy</h2><div class="row-list">${(examples.length >= 5 ? examples : [...examples, ...routes.filter((r) => !examples.includes(r) && r.length > 7500).slice(0, 6 - examples.length)]).map(routeRow).join('')}</div>
+    <button class="primary" data-mode="flights">${icon('plane')} Zobrazit letadla</button>`;
 }
 
-const currentAirport = () => byAirport.get(state.airportId);
-const comparedAirports = () => state.compareIds.map((id) => byAirport.get(id)).filter(Boolean);
-const rank = (items, year) => items.filter((a) => a.traffic[year]).sort((a, b) => a.traffic[year][0] - b.traffic[year][0]);
-
-function getRunways(airport) { return runwayData && (runwayData[airport.id] || []); }
-
-function fetchRunways() {
-  if (runwayData || runwayLoad) return;
-  runwaysPending = true;
-  runwayLoad = loadJSON('runways').then((data) => { runwayData = data; }).catch(() => {
-    announce('Data o drahách nejsou momentálně dostupná.');
-  }).finally(() => {
-    runwaysPending = false;
-    runwayLoad = null;
-    const active = document.activeElement;
-    renderPanels();
-    restoreFocus(active);
-  });
+function flightPanel() {
+  const a = stage.selected;
+  const age = observations ? Math.max(0, (Date.now() - Date.parse(observations.observedAt)) / 60000) : Infinity;
+  const stamp = observations ? `<div class="meta"><strong>${age < 75 ? 'Poslední snímek' : 'Archivní snímek'} · ${dateFormat.format(new Date(observations.observedAt))}</strong><span>adsb.lol · ${observations.coverage.length} vzorkovaných oblastí</span></div>` : '';
+  if (a?.kind === 'flight') return `<p class="kicker">Pozorované letadlo</p><h1>${esc(a.code)}</h1><p class="sub">${esc(a.model || 'Typ nezjištěn')} · ${esc(a.region)}</p>${stamp}
+    <dl class="facts"><div><dt>Barometrická výška</dt><dd>${formatValue(a.altitude, 'm')}</dd></div><div><dt>Rychlost vůči zemi</dt><dd>${formatValue(a.speed, 'km/h')}</dd></div><div><dt>Směr letu</dt><dd>${a.track == null ? '—' : `${integer.format(a.track)}°`}</dd></div></dl><button class="chip" data-clear>Zpět na pozorování</button>`;
+  const items = a?.kind === 'airport' ? stage.flights.map((f) => [f, geoInterpolate(a.position, f.position).distance])
+    .filter(([, d]) => d * 6371 <= 450).sort((x, y) => x[1] - y[1]).map(([f]) => f) : stage.flights.slice(0, 28);
+  return `<p class="kicker">Polohy ze sítě ADS-B</p><h1>${a ? `Okolí ${esc(a.code)}` : 'Letadla ve vzduchu'}</h1>${stamp}
+    <p class="sub">${observations ? `${integer.format(a ? items.length : stage.flights.length)} pozorovaných letadel ${a ? 'do 450 km od letiště' : 'v celém snímku'}.` : 'Snímek zatím není k dispozici.'} Pokrytí závisí na přijímačích.</p>
+    ${items.length ? `<h2>Volací znaky</h2><div class="row-list">${items.map((f) => `<button class="row" type="button" data-flight="${f.id}"><code>${esc(f.code)}</code><small>${esc(f.region)}</small><b>${esc(f.model)}</b></button>`).join('')}</div>` : '<p class="empty">V této oblasti snímek neobsahuje žádné letadlo.</p>'}
+    <div class="compact">${a ? '<button class="chip" data-clear>Všechny oblasti</button>' : ''}<a class="chip" href="https://www.adsb.lol/" target="_blank" rel="noopener noreferrer">Živá mapa adsb.lol ${icon('link')}</a></div>`;
 }
 
-function renderPanels() {
-  const selected = currentAirport();
-  if (state.view === 'map') {
-    const sidebar = byId('map-sidebar');
-    sidebar.innerHTML = selected ? detail(selected, state, getRunways(selected), runwaysPending)
-      : shortlist(rank(state.filtered, state.year), state.year, counts[state.year]);
-    if (selected && !runwayData && !runwaysPending) {
-      sidebar.querySelector('.detail-facts').insertAdjacentHTML('beforebegin',
-        '<p class="small-note runway-error">Údaje o drahách jsou nedostupné. <button class="text-link" type="button" data-retry-runways>Zkusit znovu</button></p>');
-    }
-    renderIcons(sidebar);
-  } else if (state.view === 'ranking') {
-    const matches = airports.filter((a) => !state.region || a.region === state.region);
-    byId('ranking-view').innerHTML = rankingTable(state, rank(matches, state.year));
-  } else {
-    const panel = byId('compare-view');
-    panel.innerHTML = comparison(comparedAirports(), rank(airports, 2025), getRunways, runwaysPending);
-    if (state.compareIds.length && !runwayData && !runwaysPending) {
-      panel.insertAdjacentHTML('beforeend', '<p class="small-note runway-error">Údaje o drahách jsou nedostupné. <button class="text-link" type="button" data-retry-runways>Zkusit znovu</button></p>');
-    }
-  }
+function statisticsPanel() {
+  const key = stage.mode;
+  const first = stage.airports[0][key][1];
+  return `<p class="kicker">ACI World · finální údaje</p><h1>${modes[key]} 2025</h1><p class="sub">20 letišť podle ${key === 'cargo' ? 'hmotnosti nákladu a pošty' : 'počtu odbavených cestujících'}.</p>
+    ${stage.selected?.[key] ? `<div class="meta"><strong>${esc(stage.selected.code)} · ${esc(stage.selected.city || stage.selected.name)}</strong><span>${formatValue(stage.selected[key][1], key === 'cargo' ? 't' : 'cestujících')} · ${stage.selected[key][0]}. místo</span></div>` : ''}
+    <h2>Světový žebříček</h2><div class="row-list">${stage.airports.map((a) => `<button class="row stat-row" type="button" data-stat="${a.code}"><code>${a[key][0]}. ${esc(a.code)}</code><small>${esc(a.city || a.name)}</small><b>${key === 'cargo' ? `${inMillions(a[key][1])} t` : inMillions(a[key][1])}</b><span class="strip" style="width:${100 * a[key][1] / first}%" aria-hidden="true"></span></button>`).join('')}</div>`;
 }
 
 function render() {
-  const selected = currentAirport();
-  const compared = comparedAirports();
-  if (runwayData === undefined && ((state.view === 'map' && selected) || (state.view === 'compare' && compared.length))) {
-    // Start on entry only. A later retry is explicit when the request fails.
-    runwayData = null;
-    fetchRunways();
-  }
-  state.filtered = airports.filter((a) => (!state.region || a.region === state.region) && (!state.type || a.type === state.type));
-  const [kicker, title, description] = pages[state.view];
-  byId('view-kicker').textContent = kicker;
-  byId('page-title').textContent = title;
-  byId('page-desc').textContent = description;
-  document.title = `Aeroatlas — ${title}`;
-  byId('headline-metrics').hidden = state.view !== 'map';
-  for (const view of Object.keys(pages)) byId(`${view}-view`).hidden = state.view !== view;
-  for (const button of document.querySelectorAll('.navigation [data-view]')) {
-    if (button.dataset.view === state.view) button.setAttribute('aria-current', 'page');
-    else button.removeAttribute('aria-current');
-  }
-  const badge = byId('compare-badge');
-  badge.textContent = compared.length;
-  badge.hidden = !compared.length;
-  mapSelector.value = state.region;
-  typeSelector.value = state.type;
-  for (const key of layerKeys) byId(`layer-${key}`).checked = state.layers[key];
-  byId('map-no-results').hidden = state.filtered.length > 0;
-  byId('map-inventory').textContent = `${integer.format(state.filtered.length)} letišť ve výběru`;
-  const mapLegend = byId('map-legend');
-  mapLegend.innerHTML = legend({ ...state, compared });
-  mapLegend.hidden = !mapLegend.innerHTML.trim();
-  map.resize();
-  map.update({ airports: state.filtered, year: state.year, layers: state.layers, selected, compared });
-  renderPanels();
-  syncLocation();
+  const { mode, selected } = stage;
+  const stat = mode === 'passengers' || mode === 'cargo';
+  if (stat) stage.airports = [...airports.values()].filter((a) => a[mode]).sort((a, b) => a[mode][0] - b[mode][0]);
+  else stage.airports = [...new Set(stage.routes.flatMap((r) => [r.a, r.b]))];
+  if (!stat && selected?.kind === 'airport' && !stage.airports.includes(selected)) stage.airports.push(selected);
+  for (const button of document.querySelectorAll('.mode [data-mode]')) button.setAttribute('aria-pressed', button.dataset.mode === mode);
+  panel.innerHTML = mode === 'routes' ? routePanel() : mode === 'flights' ? flightPanel() : statisticsPanel();
+  byId('legend').innerHTML = stat ? `<b>${modes[mode]} v roce 2025</b><br><span class="symbols">${(mode === 'cargo' ? [1, 3, 5] : [65, 85, 105]).map((v) => {
+    const d = 2 * statRadius(v * 1e6, stage.airports[0][mode][1]);
+    return `<span><i style="width:${d}px;height:${d}px"></i>${v}</span>`;
+  }).join('')}<span>${mode === 'cargo' ? 'mil. t' : 'mil. osob'}</span></span>` : mode === 'routes'
+    ? '<span class="swatch"></span><b>Přímé spojení</b> · OpenFlights 2014' : `<b>✈ Pozorovaná poloha</b>${observations ? ` · ${dateFormat.format(new Date(observations.observedAt))}` : ''}`;
+  scene.update({ ...stage });
 }
 
-function restoreFocus(previous) {
-  if (!previous || previous.isConnected) return;
-  for (const name of ['year', 'region', 'compareAirport', 'retryRunways']) {
-    if (!Object.hasOwn(previous.dataset, name)) continue;
-    const attr = name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`);
-    const replacement = byId(`${state.view}-view`).querySelector(`[data-${attr}="${CSS.escape(previous.dataset[name])}"]`);
-    if (replacement && replacement.getClientRects().length) replacement.focus({ preventScroll: true });
-    else if (state.view === 'compare' || state.view === 'map') {
-      (byId(`${state.view}-view`).querySelector('[data-focus-search]') || byId('page-title')).focus({ preventScroll: true });
-    }
-    return;
-  }
-}
-
-function redraw() {
-  const focused = document.activeElement;
+function activate(mode, selected = null, position, scale) {
+  stage.mode = mode;
+  stage.selected = selected;
   render();
-  restoreFocus(focused);
+  if (position) scene.focus(position, scale);
 }
 
-function changePage(view, focusHeading = false) {
-  if (!Object.hasOwn(pages, view)) return;
-  state.view = view;
-  render();
-  if (focusHeading) byId('page-title').focus({ preventScroll: true });
+function pick(item) {
+  if (!item) return;
+  if (item.arc) activate('routes', item, geoInterpolate(item.a.position, item.b.position)(.5), 1.03);
+  else if (item.kind === 'flight') activate('flights', item, item.position, 1.55);
+  else activate(stage.mode === 'cargo' || stage.mode === 'passengers' ? stage.mode : 'routes', item, item.position, 1.2);
 }
 
-function openAirport(airport, focusMap = false) {
-  if (!airport) return;
-  state.view = 'map';
-  state.airportId = airport.id;
-  closeSearch();
-  search.value = '';
-  render();
-  if (focusMap) map.focus(airport);
-  const focus = byId('airport-detail');
-  focus.focus({ preventScroll: true });
-  if (matchMedia('(max-width: 860px)').matches) focus.scrollIntoView({ behavior: reducedMotion() ? 'instant' : 'smooth', block: 'nearest' });
-  announce(`Vybráno letiště ${airport.name}.`);
+function searchResults() {
+  const term = searchKey(search.value.trim());
+  queryResults = !term ? [] : [...stage.flights, ...airports.values()]
+    .map((a) => [a, searchKey(a.code) === term || a.code === 'PRG' && ['praha','ruzyne'].includes(term) ? 0
+      : searchKey(a.code).startsWith(term) ? 1
+      : a.kind === 'airport' && searchKey(`${a.name} ${a.city} ${a.icao}`).includes(term) ? 2 : 3])
+    .filter(([, weight]) => weight < 3).sort((a, b) => a[1] - b[1]).slice(0, 9).map(([a]) => a);
+  results.hidden = !term;
+  results.innerHTML = queryResults.length ? queryResults.map((a, index) => `<button type="button" data-search="${index}"><strong>${esc(a.code)}</strong><span>${esc(a.name || `${a.model} · ${a.region}`)}</span></button>`).join('') : '<p>Žádný odpovídající výsledek.</p>';
 }
 
-function toggleCompare(airport) {
-  if (!airport) return;
-  if (state.compareIds.includes(airport.id)) {
-    state.compareIds = state.compareIds.filter((id) => id !== airport.id);
-    announce(`${airport.name} odebráno z porovnání.`);
-  } else if (state.compareIds.length < 2) {
-    state.compareIds = [...state.compareIds, airport.id];
-    announce(`${airport.name} přidáno k porovnání.`);
-  } else {
-    announce('Porovnat lze dvě letiště. Nejdříve jedno odeberte.');
-    changePage('compare', true);
-    showSearchHint('Nejdříve odeberte jedno ze dvou porovnávaných letišť.');
-    return;
-  }
-  redraw();
-}
-
-function showSearchHint(message) {
-  results.innerHTML = `<p class="search-state" role="option" aria-disabled="true">${esc(message)}</p>`;
-  results.hidden = false;
-  search.setAttribute('aria-expanded', 'true');
-}
-
-function closeSearch() {
+function chooseSearch(index) {
+  const item = queryResults[index];
+  if (!item) return;
   results.hidden = true;
-  searchMatches = [];
-  searchIndex = -1;
-  search.setAttribute('aria-expanded', 'false');
-  search.removeAttribute('aria-activedescendant');
+  search.value = '';
+  if (item.kind === 'airport') activate('routes', item, item.position, 1.3);
+  else pick(item);
+  byId('announce').textContent = `Vybráno ${item.code}.`;
 }
 
-function updateSearch() {
-  const query = searchKey(search.value.trim());
-  if (!query) { closeSearch(); return; }
-  if (query.length < 2) { closeSearch(); showSearchHint('Zadejte alespoň dva znaky.'); return; }
-  const terms = query.split(/\s+/);
-  const matched = [];
-  for (const airport of airports) {
-    if (!terms.every((term) => airport.search.includes(term))) continue;
-    if (state.view === 'compare' && state.compareIds.includes(airport.id)) continue;
-    const codes = airport.codes;
-    const relevance = codes.includes(query) ? 0 : codes.some((code) => code.startsWith(query)) ? 1
-      : airport.cityKey.startsWith(query) ? 2 : airport.nameKey.startsWith(query) ? 3 : 4;
-    matched.push([airport, relevance, airport.traffic[2025]?.[0] ?? (airport.scheduled ? 100 : 200)]);
-  }
-  matched.sort((a, b) => a[1] - b[1] || a[2] - b[2] || (a[0].name < b[0].name ? -1 : 1));
-  searchMatches = matched.slice(0, 10).map(([a]) => a);
-  searchIndex = -1;
-  search.removeAttribute('aria-activedescendant');
-  if (!searchMatches.length) { showSearchHint('Žádné letiště neodpovídá dotazu.'); return; }
-  results.innerHTML = searchMatches.map((a, index) => `<div class="search-option" id="search-option-${index}" role="option" aria-selected="false" data-search-index="${index}"><span class="code-tag">${esc(a.iata || a.icao || a.id)}</span><span><b>${esc(a.name)}</b><small>${esc([a.city, a.countryName].filter(Boolean).join(' · '))}</small></span></div>`).join('');
-  results.hidden = false;
-  search.setAttribute('aria-expanded', 'true');
-}
-
-function confirmSearch(index) {
-  const airport = searchMatches[index];
-  if (!airport) return;
-  if (state.view === 'compare') {
-    closeSearch();
-    search.value = '';
-    toggleCompare(airport);
-  } else openAirport(airport, true);
-}
-
-search.addEventListener('input', updateSearch);
-search.addEventListener('focus', updateSearch);
+search.addEventListener('input', searchResults);
 search.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') { closeSearch(); return; }
-  if (event.key === 'Tab') { closeSearch(); return; }
-  if (event.key === 'Enter' && searchMatches.length) { event.preventDefault(); confirmSearch(Math.max(0, searchIndex)); return; }
-  if (!['ArrowDown', 'ArrowUp'].includes(event.key) || !searchMatches.length) return;
-  event.preventDefault();
-  const step = event.key === 'ArrowDown' ? 1 : -1;
-  searchIndex = searchIndex === -1 && step === -1 ? searchMatches.length - 1
-    : (searchIndex + step + searchMatches.length) % searchMatches.length;
-  for (const option of results.children) option.setAttribute('aria-selected', option.id === `search-option-${searchIndex}`);
-  const selected = byId(`search-option-${searchIndex}`);
-  search.setAttribute('aria-activedescendant', selected.id);
-  selected.scrollIntoView({ block: 'nearest' });
+  if (event.key === 'Escape') results.hidden = true;
+  if (event.key === 'ArrowDown' && !results.hidden) { event.preventDefault(); results.querySelector('button')?.focus(); }
+  if (event.key === 'Enter' && !results.hidden) { event.preventDefault(); chooseSearch(0); }
 });
-
-function toggleLayers(open) {
-  byId('layers-popover').hidden = !open;
-  byId('layers-button').setAttribute('aria-expanded', open);
-}
-
-function downloadRanking() {
-  const filtered = rank(airports.filter((a) => !state.region || a.region === state.region), state.year);
-  const quoted = (text) => `"${String(text).replaceAll('"', '""')}"`;
-  const rows = filtered.map((a) => [a.traffic[state.year][0], a.iata, a.icao, a.name, a.countryName, a.traffic[state.year][1], state.year].map(quoted).join(';'));
-  const file = new Blob(['\ufeffporadi;IATA;ICAO;letiste;zeme;pocty_cestujicich;rok\r\n', rows.join('\r\n'), '\r\n'], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(file);
-  const anchor = Object.assign(document.createElement('a'), { href: url, download: `aeroatlas-${state.year}${state.region ? `-${state.region}` : ''}.csv` });
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
+search.form.addEventListener('submit', (event) => { event.preventDefault(); if (!results.hidden) chooseSearch(0); });
 document.addEventListener('click', (event) => {
-  const hit = event.target.closest('button, [data-search-index]');
-  if (!byId('search').contains(event.target)) closeSearch();
-  if (!byId('layers-popover').contains(event.target) && hit?.id !== 'layers-button') toggleLayers(false);
-  if (!hit) return;
-  const { dataset } = hit;
-  if ('sources' in dataset) { byId('source-dialog').showModal(); return; }
-  if ('reload' in dataset) { location.reload(); return; }
-  if (!map) return;
-  if ('searchIndex' in dataset) confirmSearch(Number(dataset.searchIndex));
-  else if (dataset.view) changePage(dataset.view, !hit.closest('.navigation'));
-  else if (dataset.airport) openAirport(byAirport.get(dataset.airport), true);
-  else if ('closeAirport' in dataset) { state.airportId = ''; redraw(); byId('geo-map').focus({ preventScroll: true }); }
-  else if (dataset.year) { state.year = Number(dataset.year); redraw(); }
-  else if (dataset.mapAction === 'reset') { state.region = ''; redraw(); map.reset(); }
-  else if (dataset.mapAction) map.action(dataset.mapAction);
-  else if ('compareAirport' in dataset) toggleCompare(byAirport.get(dataset.compareAirport));
-  else if ('focusSearch' in dataset) search.focus();
-  else if ('compareMap' in dataset) { state.airportId = ''; state.region = ''; changePage('map', true); map.reset(); }
-  else if ('download' in dataset) downloadRanking();
-  else if ('retryRunways' in dataset) { fetchRunways(); redraw(); }
-  else if (hit.id === 'layers-button') toggleLayers(byId('layers-popover').hidden);
+  if (!search.form.contains(event.target)) results.hidden = true;
+  const button = event.target.closest('button');
+  if (!button) return;
+  const d = button.dataset;
+  if (button.id === 'sources' || 'openSources' in d) { byId('source-dialog').showModal(); return; }
+  if (!scene) return;
+  if (d.mode) activate(d.mode);
+  else if (d.action) scene.activate(d.action);
+  else if (d.region) scene.focus(d.region.split(',').map(Number), 1.1);
+  else if (d.route) pick(routes.find((r) => r.id === d.route));
+  else if (d.flight) pick(stage.flights.find((a) => a.id === d.flight));
+  else if (d.stat) pick(airports.get(d.stat));
+  else if (d.airport) { const a = airports.get(d.airport); activate('routes', a, a.position, 1.25); }
+  else if (d.nearby) { const a = airports.get(d.nearby); activate('flights', a, a.position, 1.5); }
+  else if ('clear' in d) activate(stage.mode);
+  else if ('search' in d) chooseSearch(Number(d.search));
 });
 
-document.addEventListener('change', (event) => {
-  if (!map) return;
-  const control = event.target;
-  if ('region' in control.dataset) {
-    state.region = control.value;
-    redraw();
-    map.reset(state.region);
-  } else if (control === typeSelector) {
-    state.type = control.value;
-    redraw();
-  } else if (control.id.startsWith('layer-')) {
-    state.layers[control.id.slice(6)] = control.checked;
-    redraw();
-  }
-});
-
-document.addEventListener('keydown', (event) => {
-  if (byId('source-dialog').open) return;
-  if (event.key === '/' && !event.target.matches('input, textarea, select, [contenteditable]') && !event.ctrlKey && !event.metaKey) {
-    event.preventDefault();
-    search.focus();
-  }
-  if (event.key === 'Escape' && !byId('layers-popover').hidden) {
-    toggleLayers(false);
-    byId('layers-button').focus();
-  }
-});
-
-function sortCatalog(a, b) {
-  const weights = { large: 0, medium: 1, small: 2, other: 3 };
-  return Number(b.scheduled) - Number(a.scheduled) || weights[a.type] - weights[b.type] || a.id.localeCompare(b.id);
-}
-
-async function init() {
+async function start() {
   renderIcons();
-  byId('page-title').tabIndex = -1;
-  search.disabled = true;
-  const [snapshot, world] = await Promise.all([loadJSON('airports'), loadJSON('world')]);
-  airports = snapshot.airports.map(([id, name, city, country, region, type, iata, icao, lon, lat, elevation, scheduled, website, wikipedia, traffic]) => {
-    const countryName = country === 'XK' ? 'Kosovo' : formats.of(country) || snapshot.countries[country];
-    const codes = [id, iata, icao].filter(Boolean).map(searchKey);
-    const cityKey = searchKey(city);
-    const nameKey = searchKey(name);
-    const aliases = id === 'LKPR' ? 'praha vaclav havel ruzyne prag' : id === 'LOWW' ? 'viden' : '';
-    return { id, name, city, countryName, region, type, iata, icao, position: [lon, lat], elevation, scheduled, website, wikipedia, traffic,
-      codes, cityKey, nameKey, search: [cityKey, nameKey, searchKey(countryName), ...codes, aliases].join(' ') };
-  }).sort(sortCatalog);
-  byAirport = new Map(airports.map((a) => [a.id, a]));
-  byId('metric-airports').textContent = integer.format(airports.length);
-  byId('metric-countries').textContent = integer.format(Object.keys(snapshot.countries).length);
-  byId('source-date').textContent = new Intl.DateTimeFormat('cs-CZ', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(snapshot.snapshot));
-  mapSelector.innerHTML = regionOptions('');
-  typeSelector.innerHTML = `<option value="">Všechny kategorie</option>${Object.entries(typeOptions).filter(([id]) => airports.some((a) => a.type === id)).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}`;
-  readLocation();
-  search.disabled = false;
-  map = makeMap(byId('geo-map'), world, openAirport, () => state.region);
-  byId('working').hidden = true;
+  const [world, stations, links] = await Promise.all(['world', 'airports', 'routes'].map((file) => json(`./data/${file}.json`)));
+  airports = new Map(stations.map(([code, name, city, icao, lon, lat, passengers, cargo]) => [code,
+    { code, name, city, icao, position: [lon, lat], passengers, cargo, kind: 'airport' }]));
+  routes = links.map(([a, b]) => buildRoute(airports.get(a), airports.get(b)));
+  stage.routes = routes;
+  scene = globe(byId('globe'), world, pick);
   render();
-  if (currentAirport() && state.view === 'map') map.focus(currentAirport());
-  if (document.fonts) document.fonts.ready.then(() => map.update({ airports: state.filtered, year: state.year, layers: state.layers,
-    selected: currentAirport(), compared: comparedAirports() }));
+  const seed = await json('./data/flights.json').catch(() => null);
+  setObservations(seed);
+  updateObservations();
+  setInterval(updateObservations, 120000);
 }
 
-init().catch((error) => {
+start().catch((error) => {
   console.error(error);
-  byId('working').hidden = true;
-  byId('load-error').hidden = false;
+  panel.innerHTML = '<p class="status-error" role="alert">Globus se nepodařilo načíst. <a href="./">Obnovit stránku</a></p>';
 });

@@ -3,8 +3,7 @@ import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const root = new URL('../', import.meta.url);
 const fromRoot = (path) => new URL(path, root);
-const browserLibraries = ['d3-array', 'd3-color', 'd3-dispatch', 'd3-drag', 'd3-ease', 'd3-geo',
-  'd3-interpolate', 'd3-selection', 'd3-timer', 'd3-transition', 'd3-zoom', 'internmap', 'topojson-client',
+const browserLibraries = ['d3-array', 'd3-geo', 'internmap', 'topojson-client',
   '@fontsource-variable/inter', '@fontsource/ibm-plex-mono'];
 await Promise.all([
   mkdir(fromRoot('dist/assets/'), { recursive: true }),
@@ -17,7 +16,7 @@ await Promise.all([
   cp(fromRoot('src/index.html'), fromRoot('dist/index.html')),
   cp(fromRoot('src/brand.svg'), fromRoot('dist/brand.svg')),
   cp(fromRoot('src/styles.css'), fromRoot('dist/styles.css')),
-  cp(fromRoot('src/data/'), fromRoot('dist/data/'), { recursive: true }),
+  ...['airports', 'routes', 'flights'].map((name) => cp(fromRoot(`src/data/${name}.json`), fromRoot(`dist/data/${name}.json`))),
   cp(fromRoot('input/countries-110m.json'), fromRoot('dist/data/world.json')),
   ...['latin', 'latin-ext'].flatMap((subset) => [
     cp(fromRoot(`node_modules/@fontsource-variable/inter/files/inter-${subset}-wght-normal.woff2`),

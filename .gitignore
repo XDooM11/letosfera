@@ -3,4 +3,5 @@ dist/
 input/airports.csv
 input/countries.csv
 input/runways.csv
+input/routes.dat
 __pycache__/

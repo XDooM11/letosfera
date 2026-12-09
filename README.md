@@ -1,34 +1,19 @@
-# Aeroatlas · světová letiště
+# Letový horizont
 
-Interaktivní atlas světových letišť a jejich osobní dopravy. Aplikace spojuje katalog 6 148 letišť se světovými žebříčky ACI za roky 2012 a 2025.
+[Veřejná aplikace](https://xdoom11.github.io/aeroatlas-acart/)
 
-Projekt vznikl v předmětu ACART na Katedře geoinformatiky PřF Univerzity Palackého v Olomouci.
-
-[Veřejná aplikace na GitHub Pages](https://xdoom11.github.io/aeroatlas-acart/)
+Interaktivní 3D globus s leteckými spojeními, časově označenými polohami letadel a finálními žebříčky osobní a nákladní dopravy za rok 2025. Projekt ACART, Katedra geoinformatiky PřF Univerzity Palackého v Olomouci.
 
 ## Spuštění
-
-Vyžaduje Node.js 22 nebo novější. Výsledný web je statický a lze jej provozovat i v podadresáři.
 
 ```bash
 npm ci
 npm run dev
 ```
 
-Vývojový server vypíše místní adresu, výchozí je `http://127.0.0.1:4173/`. Samostatné sestavení `npm run build` vytvoří složku `dist/`.
+Vývojový server má výchozí adresu `http://127.0.0.1:4173/`. Sestavení `npm run build` vytvoří statický výstup v `dist/`. Aplikace běží na GitHub Pages z větve `gh-pages`.
 
-## Jak atlas používat
+Globus lze otáčet tažením nebo šipkami, přibližovat tlačítky nebo klávesami `+` a `−`. Vyhledávání přijímá kódy a názvy letišť i volací znaky z posledního snímku. Režimy Trasy, Letadla, Cestující a Náklad používají stejný 3D globus a vlastní legendy.
 
-- **Mapa** zobrazuje letiště a roční objem dopravy. Kontinent, kategorie a čtyři nezávislé vrstvy mění zobrazení. Přiblížení funguje kolečkem, gestem a tlačítky. Klávesy `+`, `−`, šipky a `Home` fungují po přesunutí klávesového fokusu do mapy.
-- **Vyhledávání** najde letiště podle názvu, města, země, IATA a ICAO. Lomítko přesune fokus do vyhledávacího pole. V mapě se otevře detail, v porovnání se vybrané letiště přidá do výběru.
-- **Žebříčky** ukazují světové pořadí podle ACI. Kontinentální filtr zachovává původní světové pořadí. Tlačítko CSV exportuje právě vybraný rok a kontinent.
-- **Porovnání** ukáže maximálně dvě letiště, obě roční statistiky, parametry drah a ortodromickou vzdálenost na kouli. Spojnici lze zobrazit v mapě. Výběr, filtry a viditelné vrstvy jsou součástí adresy stránky.
-
-## Technologie
-
-HTML, CSS a JavaScript bez aplikačního frameworku. D3 Geo poskytuje projekci Equal Earth a práci se sférickou geometrií. D3 Zoom zajišťuje interakce s mapou. TopoJSON Client načítá vektorový podklad. SVG vykresluje geometrii podkladu a Canvas symboly s popisky. esbuild připravuje vše pro statický hosting. Písma Inter a IBM Plex Mono se servírují z vlastních statických souborů.
-
-## Dokumentace
-
-- [Data, příprava a API](docs/data-a-api.md)
+- [Data, letové API a aktualizace](docs/data-a-api.md)
 - [Kartografický checklist a zhodnocení](docs/kartograficky-checklist.md)
