@@ -6,6 +6,7 @@ const radians = Math.PI / 180;
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 export const distance = (a, b) => 6371.0088 * geoDistance(a, b);
 export const statRadius = (value, max) => 19 * Math.sqrt(value / max);
+export const ribbonWidth = (count) => 6 * count / 1e6;
 
 export function globe(canvas, topology, select) {
   const land = feature(topology, topology.objects.land);
@@ -61,10 +62,10 @@ export function globe(canvas, topology, select) {
       if (active) ctx.lineTo(x, y);
       else ctx.moveTo(x, y);
       active = true;
-      if (!strong) hits.push({ x, y, r: 5, item: route });
+      hits.push({ x, y, r: Math.max(5, ribbonWidth(route.passengers || 0) / 2), item: route, priority: 2 });
     }
     ctx.strokeStyle = strong ? '#ffdb69' : 'rgba(255,195,68,.44)';
-    ctx.lineWidth = strong ? 4.5 : 2.05;
+    ctx.lineWidth = route.passengers ? ribbonWidth(route.passengers) : strong ? 4.5 : 2.05;
     ctx.stroke();
   }
 
@@ -80,7 +81,7 @@ export function globe(canvas, topology, select) {
   function draw() {
     pending = 0;
     if (!width || !height || !state) return;
-    const { mode, routes, flights, airports, selected } = state;
+    const { mode, routes, flights, airports, catalog, selected } = state;
     const [cx, cy] = [width / 2, height * .49];
     const base = Math.min(width * .405, height * .43);
     size = base * zoom;
@@ -96,18 +97,51 @@ export function globe(canvas, topology, select) {
     drawShape(land, continents);
     drawShape(grid, null, '#d6c48b22', 1);
 
-    if (mode === 'routes') {
-      for (const route of routes) routeLine(route, false);
+    if (mode === 'routes' || mode === 'flows') {
+      for (const route of routes) if (route !== selected) routeLine(route, false);
       if (selected?.arc) routeLine(selected, true);
     }
-    const spots = mode === 'flights' ? flights : airports;
+    const featured = new Set(airports);
+    const airportCells = new Set();
+    const dotSpacing = zoom < 1.5 ? 13 : zoom < 3 ? 9 : 6;
+    for (const item of catalog) {
+      if (featured.has(item) || item === selected) continue;
+      const [x, y, visible] = point(item.position);
+      if (!visible || x < -5 || x > width + 5 || y < -5 || y > height + 5) continue;
+      const cell = `${Math.floor(x / dotSpacing)},${Math.floor(y / dotSpacing)}`;
+      if (airportCells.has(cell)) continue;
+      airportCells.add(cell);
+      ring(x, y, zoom > 2.2 ? 2 : 1.4, '#dfd9ab9e');
+      hits.push({ x, y, r: 4.5, item, priority: mode === 'flights' ? 1.5 : 0 });
+    }
+    const sectors = new Map();
+    if (mode === 'flights') for (const item of flights) {
+      const [x, y, visible] = point(item.position, .005);
+      if (!visible || x < -20 || x > width + 20 || y < -20 || y > height + 20 || item === selected) continue;
+      const spacing = zoom < 2.3 ? 29 : 14;
+      const key = `${Math.floor(x / spacing)},${Math.floor(y / spacing)}`;
+      if (!sectors.has(key)) sectors.set(key, []);
+      sectors.get(key).push(item);
+    }
+    const aircraft = [];
+    for (const members of sectors.values()) {
+      if (members.length === 1) { aircraft.push(members[0]); continue; }
+      const representative = members[0];
+      const [x, y] = point(representative.position, .005);
+      const r = Math.min(15, 8 + Math.sqrt(members.length));
+      ring(x, y, r, '#3a3120', '#ffd060');
+      ctx.font = '10px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff0bd';
+      ctx.fillText(members.length, x, y + 3.5); ctx.textAlign = 'start';
+      hits.push({ x, y, r, item: { kind: 'cluster', members, position: representative.position }, priority: 1 });
+    }
+    const spots = mode === 'flights' ? [...airports, ...aircraft, ...(selected?.kind === 'flight' ? [selected] : [])] : airports;
     const names = [];
     for (const item of spots) {
       const chosen = item === selected;
       const [x, y, visible] = point(item.position, mode === 'flights' ? .005 : 0);
       if (!visible || x < -24 || x > width + 24 || y < -24 || y > height + 24) continue;
       let r = 5;
-      if (mode === 'flights') {
+      if (item.kind === 'flight') {
         ctx.save();
         ctx.translate(x, y);
         const [lon, lat] = item.position;
@@ -118,15 +152,15 @@ export function globe(canvas, topology, select) {
         ctx.fillStyle = chosen ? '#fff1be' : '#ffc850';
         ctx.fill(aircraftShape);
         ctx.restore();
-      } else if (mode === 'routes') {
+      } else if (mode === 'routes' || mode === 'flows' || mode === 'flights' || !item[mode]) {
         ring(x, y, chosen ? 7 : 3.2, chosen ? '#fff1be' : '#dfb35e');
       } else {
         r = statRadius(item[mode][1], airports[0][mode][1]);
         ring(x, y, r, '#ffc85053', '#f4c769', 2);
       }
       if (chosen) ring(x, y, r + 5, null, '#fff3ba', 2);
-      hits.push({ x, y, r: Math.max(8, r), item });
-      if (chosen || (names.length < 6 && width > 640 && (mode === 'routes' ? ['PRG','LHR','JFK','GRU','JNB','DXB','SIN','SYD','HND'].includes(item.code) : mode !== 'flights'))) {
+      hits.push({ x, y, r: Math.max(8, r), item, priority: item.kind === 'airport' ? 0 : 1 });
+      if (chosen || (names.length < 6 && width > 640 && (mode === 'routes' || mode === 'flows' ? ['PRG','LHR','JFK','GRU','JNB','DXB','SIN','SYD','HND'].includes(item.code) : mode !== 'flights'))) {
         if (chosen || !names.some(([nx, ny]) => Math.hypot(x - nx, y - ny) < 70)) names.push([x, y, item]);
       }
     }
@@ -164,13 +198,23 @@ export function globe(canvas, topology, select) {
     }
     moving = requestAnimationFrame(step);
   }
+  function hitAt(x, y) {
+    let closest, score = Infinity, priority = Infinity;
+    for (const hit of hits) {
+      const d = Math.hypot(hit.x - x, hit.y - y);
+      if (d < hit.r && (hit.priority < priority || hit.priority === priority && d < score)) {
+        closest = hit.item; score = d; priority = hit.priority;
+      }
+    }
+    return closest;
+  }
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || !event.isPrimary) return;
     drag = { x: event.offsetX, y: event.offsetY, distance: 0 };
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener('pointermove', (event) => {
-    if (!drag) return;
+    if (!drag) { canvas.classList.toggle('has-target', Boolean(hitAt(event.offsetX, event.offsetY))); return; }
     const dx = event.offsetX - drag.x, dy = event.offsetY - drag.y;
     drag.distance += Math.abs(dx) + Math.abs(dy);
     if (drag.distance > 3) move(dx, dy);
@@ -178,11 +222,7 @@ export function globe(canvas, topology, select) {
   });
   canvas.addEventListener('pointerup', (event) => {
     if (drag?.distance < 4) {
-      let closest, score = Infinity;
-      for (const hit of hits) {
-        const d = Math.hypot(hit.x - event.offsetX, hit.y - event.offsetY);
-        if (d < hit.r && d < score) { closest = hit.item; score = d; }
-      }
+      const closest = hitAt(event.offsetX, event.offsetY);
       if (closest) select(closest);
     }
     drag = undefined;

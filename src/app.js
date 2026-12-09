@@ -1,5 +1,5 @@
 import { geoInterpolate } from 'd3-geo';
-import { buildRoute, globe, statRadius } from './map.js';
+import { buildRoute, globe, ribbonWidth, statRadius } from './map.js';
 import { byId, escapeHTML as esc, icon, inMillions, integer, searchKey } from './ui.js';
 
 const snapshotURL = 'https://raw.githubusercontent.com/XDooM11/aeroatlas-acart/flight-snapshots/flights.json';
@@ -7,10 +7,12 @@ const panel = byId('panel');
 const search = byId('search');
 const results = byId('results');
 const dateFormat = new Intl.DateTimeFormat('cs-CZ', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Prague' });
-const modes = { routes: 'Trasy', flights: 'Letadla', passengers: 'Cestující', cargo: 'Náklad' };
-const stage = { routes: [], flights: [], airports: [], mode: 'routes', selected: null };
+const modes = { flows: 'Toky cestujících', routes: 'Trasy', flights: 'Letadla', passengers: 'Cestující', cargo: 'Náklad' };
+const stage = { routes: [], flights: [], airports: [], catalog: [], mode: 'flows', selected: null };
 let airports = new Map();
 let routes = [];
+let flows = [];
+let flightRegion = '';
 let observations;
 let scene;
 let queryResults = [];
@@ -54,7 +56,18 @@ function trafficRows(a) {
 }
 
 function routeRow(route) {
-  return `<button type="button" class="row" data-route="${route.id}"><code>${esc(route.a.code)} – ${esc(route.b.code)}</code><small>${esc(route.a.city || route.a.name)} · ${esc(route.b.city || route.b.name)}</small><b>${formatValue(Math.round(route.length), 'km')}</b></button>`;
+  return `<button type="button" class="row" data-route="${route.id}"><code>${esc(route.a.code)} – ${esc(route.b.code)}</code><small>${esc(route.a.city || route.a.name)} · ${esc(route.b.city || route.b.name)}</small><b>${route.passengers ? integer.format(route.passengers) : formatValue(Math.round(route.length), 'km')}</b></button>`;
+}
+
+function flowPanel() {
+  const a = stage.selected;
+  if (a?.passengers && a.arc) return `<p class="kicker">Tok cestujících · 2025</p><h1>${a.a.code} – ${a.b.code}</h1><p>${esc(a.a.name)}<br>${esc(a.b.name)}</p><div class="meta"><strong>${integer.format(a.passengers)} cestujících</strong><span>Oba směry dohromady · ${formatValue(Math.round(a.length), 'km')}</span></div><div class="compact"><button class="chip" data-airport="${a.a.code}">${a.a.code}</button><button class="chip" data-airport="${a.b.code}">${a.b.code}</button><button class="chip" data-clear>Zpět na toky</button></div>`;
+  const items = a ? flows.filter((route) => route.a === a || route.b === a) : stage.routes;
+  return `<p class="kicker">Mezinárodní doprava z/do Spojeného království</p><h1>${a ? esc(a.code) : 'Toky cestujících'}</h1>
+    <p class="sub">${a ? esc(a.name) : 'Šířka stuhy odpovídá počtu cestujících v obou směrech v roce 2025.'}</p>
+    ${a ? `<div class="compact"><button class="chip" data-clear>Všechny toky</button><button class="chip" data-nearby="${a.code}">Letadla v okolí</button></div>` : `<div class="meta"><strong>${flows.length} doložených dvojic letišť</strong><span>Na globu je ${stage.routes.length} největších toků. Kliknutím na letiště zobrazíte jeho doložené toky.</span></div>`}
+    ${items.length ? `<h2>${a ? 'Doložené toky' : 'Největší toky'}</h2><div class="row-list">${items.map(routeRow).join('')}</div>` : '<p class="empty">Toto letiště nemá ve zpracovaném výběru údaje o toku cestujících.</p>'}
+    ${a ? trafficRows(a) : ''}`;
 }
 
 function routePanel() {
@@ -86,10 +99,12 @@ function flightPanel() {
   const stamp = observations ? `<div class="meta"><strong>${age < 75 ? 'Poslední snímek' : 'Archivní snímek'} · ${dateFormat.format(new Date(observations.observedAt))}</strong><span>adsb.lol · ${observations.coverage.length} vzorkovaných oblastí</span></div>` : '';
   if (a?.kind === 'flight') return `<p class="kicker">Pozorované letadlo</p><h1>${esc(a.code)}</h1><p class="sub">${esc(a.model || 'Typ nezjištěn')} · ${esc(a.region)}</p>${stamp}
     <dl class="facts"><div><dt>Barometrická výška</dt><dd>${formatValue(a.altitude, 'm')}</dd></div><div><dt>Rychlost vůči zemi</dt><dd>${formatValue(a.speed, 'km/h')}</dd></div><div><dt>Směr letu</dt><dd>${a.track == null ? '—' : `${integer.format(a.track)}°`}</dd></div></dl><button class="chip" data-clear>Zpět na pozorování</button>`;
-  const items = a?.kind === 'airport' ? stage.flights.map((f) => [f, geoInterpolate(a.position, f.position).distance])
-    .filter(([, d]) => d * 6371 <= 450).sort((x, y) => x[1] - y[1]).map(([f]) => f) : stage.flights.slice(0, 28);
-  return `<p class="kicker">Polohy ze sítě ADS-B</p><h1>${a ? `Okolí ${esc(a.code)}` : 'Letadla ve vzduchu'}</h1>${stamp}
-    <p class="sub">${observations ? `${integer.format(a ? items.length : stage.flights.length)} pozorovaných letadel ${a ? 'do 450 km od letiště' : 'v celém snímku'}.` : 'Snímek zatím není k dispozici.'} Pokrytí závisí na přijímačích.</p>
+  const items = a?.kind === 'cluster' ? a.members : a?.kind === 'airport' ? stage.flights.map((f) => [f, geoInterpolate(a.position, f.position).distance])
+    .filter(([, d]) => d * 6371 <= 450).sort((x, y) => x[1] - y[1]).map(([f]) => f) : flightRegion ? stage.flights.filter((f) => f.region === flightRegion) : stage.flights.slice(0, 30);
+  const scope = a?.kind === 'cluster' ? 'v tomto shluku' : a ? 'do 450 km od letiště' : flightRegion ? 've vybrané oblasti' : 'v celém snímku';
+  return `<p class="kicker">Polohy ze sítě ADS-B</p><h1>${a?.kind === 'cluster' ? 'Letadla ve shluku' : a ? `Okolí ${esc(a.code)}` : 'Letadla ve vzduchu'}</h1>${stamp}
+    ${observations ? `<label class="flight-area">Oblast <select id="flight-region"><option value="">Všechny oblasti</option>${observations.coverage.map((name) => `<option ${name === flightRegion ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>` : ''}
+    <p class="sub">${observations ? `${integer.format(a || flightRegion ? items.length : stage.flights.length)} pozorovaných letadel ${scope}.` : 'Snímek zatím není k dispozici.'} Pokrytí závisí na přijímačích. Číslo na globu značí shluk letadel.</p>
     ${items.length ? `<h2>Volací znaky</h2><div class="row-list">${items.map((f) => `<button class="row" type="button" data-flight="${f.id}"><code>${esc(f.code)}</code><small>${esc(f.region)}</small><b>${esc(f.model)}</b></button>`).join('')}</div>` : '<p class="empty">V této oblasti snímek neobsahuje žádné letadlo.</p>'}
     <div class="compact">${a ? '<button class="chip" data-clear>Všechny oblasti</button>' : ''}<a class="chip" href="https://www.adsb.lol/" target="_blank" rel="noopener noreferrer">Živá mapa adsb.lol ${icon('link')}</a></div>`;
 }
@@ -106,15 +121,19 @@ function render() {
   const { mode, selected } = stage;
   const stat = mode === 'passengers' || mode === 'cargo';
   if (stat) stage.airports = [...airports.values()].filter((a) => a[mode]).sort((a, b) => a[mode][0] - b[mode][0]);
-  else stage.airports = [...new Set(stage.routes.flatMap((r) => [r.a, r.b]))];
-  if (!stat && selected?.kind === 'airport' && !stage.airports.includes(selected)) stage.airports.push(selected);
+  else {
+    stage.routes = mode === 'flows' ? selected?.kind === 'airport' ? flows.filter((r) => r.a === selected || r.b === selected) : flows.slice(0, 42) : routes;
+    stage.airports = mode === 'flights' ? [] : [...new Set(stage.routes.flatMap((r) => [r.a, r.b]))];
+  }
+  if (selected?.kind === 'airport' && !stage.airports.includes(selected)) stage.airports.push(selected);
   for (const button of document.querySelectorAll('.mode [data-mode]')) button.setAttribute('aria-pressed', button.dataset.mode === mode);
-  panel.innerHTML = mode === 'routes' ? routePanel() : mode === 'flights' ? flightPanel() : statisticsPanel();
-  byId('legend').innerHTML = stat ? `<b>${modes[mode]} v roce 2025</b><br><span class="symbols">${(mode === 'cargo' ? [1, 3, 5] : [65, 85, 105]).map((v) => {
+  panel.innerHTML = mode === 'flows' ? flowPanel() : mode === 'routes' ? routePanel() : mode === 'flights' ? flightPanel() : statisticsPanel();
+  byId('legend').innerHTML = mode === 'flows' ? `<b>Cestující za rok 2025</b><div class="ribbon-key">${[.5, 1, 3].map((v) => `<span><i style="height:${ribbonWidth(v * 1e6)}px"></i>${v.toLocaleString('cs-CZ')} mil.</span>`).join('')}</div><span class="airport-key">● Letiště</span>` : stat ? `<b>${modes[mode]} v roce 2025</b><br><span class="symbols">${(mode === 'cargo' ? [1, 3, 5] : [65, 85, 105]).map((v) => {
     const d = 2 * statRadius(v * 1e6, stage.airports[0][mode][1]);
     return `<span><i style="width:${d}px;height:${d}px"></i>${v}</span>`;
   }).join('')}<span>${mode === 'cargo' ? 'mil. t' : 'mil. osob'}</span></span>` : mode === 'routes'
-    ? '<span class="swatch"></span><b>Přímé spojení</b> · OpenFlights 2014' : `<b>✈ Pozorovaná poloha</b>${observations ? ` · ${dateFormat.format(new Date(observations.observedAt))}` : ''}`;
+    ? '<span class="swatch"></span><b>Přímé spojení</b><br><span class="airport-key">● Letiště</span>' : `<b>✈ Letadlo · ⑤ shluk</b>${observations ? ` · ${dateFormat.format(new Date(observations.observedAt))}` : ''}`;
+  byId('map-source').textContent = `Natural Earth · OurAirports · D3 Geo / Canvas · ${mode === 'flows' ? 'UK CAA' : mode === 'routes' ? 'OpenFlights' : mode === 'flights' ? 'adsb.lol' : 'ACI World'}`;
   scene.update({ ...stage });
 }
 
@@ -127,9 +146,10 @@ function activate(mode, selected = null, position, scale) {
 
 function pick(item) {
   if (!item) return;
-  if (item.arc) activate('routes', item, geoInterpolate(item.a.position, item.b.position)(.5), 1.03);
+  if (item.arc) activate(item.passengers ? 'flows' : 'routes', item, geoInterpolate(item.a.position, item.b.position)(.5), 1.03);
   else if (item.kind === 'flight') activate('flights', item, item.position, 1.55);
-  else activate(stage.mode === 'cargo' || stage.mode === 'passengers' ? stage.mode : 'routes', item, item.position, 1.2);
+  else if (item.kind === 'cluster') activate('flights', item, item.position, 2.8);
+  else activate(stage.mode, item, item.position, 1.45);
 }
 
 function searchResults() {
@@ -148,7 +168,7 @@ function chooseSearch(index) {
   if (!item) return;
   results.hidden = true;
   search.value = '';
-  if (item.kind === 'airport') activate('routes', item, item.position, 1.3);
+  if (item.kind === 'airport') activate(stage.mode, item, item.position, 1.45);
   else pick(item);
   byId('announce').textContent = `Vybráno ${item.code}.`;
 }
@@ -160,6 +180,13 @@ search.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !results.hidden) { event.preventDefault(); chooseSearch(0); }
 });
 search.form.addEventListener('submit', (event) => { event.preventDefault(); if (!results.hidden) chooseSearch(0); });
+panel.addEventListener('change', (event) => {
+  if (event.target.id !== 'flight-region') return;
+  flightRegion = event.target.value;
+  const representative = stage.flights.find((f) => f.region === flightRegion);
+  activate('flights', null, representative?.position || [-19, 27], representative ? 2 : 1);
+  byId('flight-region')?.focus();
+});
 document.addEventListener('click', (event) => {
   if (!search.form.contains(event.target)) results.hidden = true;
   const button = event.target.closest('button');
@@ -167,25 +194,26 @@ document.addEventListener('click', (event) => {
   const d = button.dataset;
   if (button.id === 'sources' || 'openSources' in d) { byId('source-dialog').showModal(); return; }
   if (!scene) return;
-  if (d.mode) activate(d.mode);
+  if (d.mode) { if (d.mode === 'flights') flightRegion = ''; activate(d.mode, null, d.mode === 'flights' ? [-19, 27] : undefined, 1); }
   else if (d.action) scene.activate(d.action);
   else if (d.region) scene.focus(d.region.split(',').map(Number), 1.1);
-  else if (d.route) pick(routes.find((r) => r.id === d.route));
+  else if (d.route) pick((stage.mode === 'flows' ? flows : routes).find((r) => r.id === d.route));
   else if (d.flight) pick(stage.flights.find((a) => a.id === d.flight));
   else if (d.stat) pick(airports.get(d.stat));
-  else if (d.airport) { const a = airports.get(d.airport); activate('routes', a, a.position, 1.25); }
+  else if (d.airport) { const a = airports.get(d.airport); activate(stage.mode, a, a.position, 1.45); }
   else if (d.nearby) { const a = airports.get(d.nearby); activate('flights', a, a.position, 1.5); }
-  else if ('clear' in d) activate(stage.mode);
+  else if ('clear' in d) { flightRegion = ''; activate(stage.mode); }
   else if ('search' in d) chooseSearch(Number(d.search));
 });
 
 async function start() {
   renderIcons();
-  const [world, stations, links] = await Promise.all(['world', 'airports', 'routes'].map((file) => json(`./data/${file}.json`)));
+  const [world, stations, links, counts] = await Promise.all(['world', 'airports', 'routes', 'flows'].map((file) => json(`./data/${file}.json`)));
   airports = new Map(stations.map(([code, name, city, icao, lon, lat, passengers, cargo]) => [code,
     { code, name, city, icao, position: [lon, lat], passengers, cargo, kind: 'airport' }]));
   routes = links.map(([a, b]) => buildRoute(airports.get(a), airports.get(b)));
-  stage.routes = routes;
+  flows = counts.map(([a, b, passengers]) => ({ ...buildRoute(airports.get(a), airports.get(b)), passengers }));
+  stage.catalog = [...airports.values()];
   scene = globe(byId('globe'), world, pick);
   render();
   const seed = await json('./data/flights.json').catch(() => null);

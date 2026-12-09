@@ -4,4 +4,6 @@ input/airports.csv
 input/countries.csv
 input/runways.csv
 input/routes.dat
+input/caa-int-2025.csv
+input/avia_par_de.tsv.gz
 __pycache__/
