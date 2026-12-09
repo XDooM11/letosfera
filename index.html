@@ -23,22 +23,25 @@
         <div class="controls" role="group" aria-label="Ovládání globu">
           <button type="button" data-action="in" title="Přiblížit" aria-label="Přiblížit"><i data-icon="plus"></i></button>
           <button type="button" data-action="out" title="Oddálit" aria-label="Oddálit"><i data-icon="minus"></i></button>
-          <button type="button" data-action="reset" title="Oddálit na celý svět" aria-label="Oddálit na celý svět"><i data-icon="target"></i></button>
         </div>
-        <div class="legend"><span class="swatch"></span>Přímé spojení <span class="legend-airport">● Letiště</span></div>
+        <div class="legend" aria-label="Legenda mapy">
+          <span><i class="swatch" aria-hidden="true"></i>Přímé spojení</span>
+          <span><i class="legend-dot reported" aria-hidden="true"></i>Letiště s údajem o cestujících</span>
+          <span><i class="legend-dot" aria-hidden="true"></i>Ostatní letiště</span>
+        </div>
       </section>
       <aside class="panel" id="panel" aria-label="Letecký provoz">
         <p id="status" role="status">Načítám globus a síť letišť…</p>
       </aside>
     </div>
-    <footer>ACART · Katedra geoinformatiky PřF UP v Olomouci</footer>
   </main>
   <dialog id="source-dialog" aria-labelledby="source-title">
     <header><h2 id="source-title">Zdroje a metodika</h2><form method="dialog"><button type="submit" aria-label="Zavřít"><i data-icon="close"></i></button></form></header>
     <section><h3>Přímé linky</h3><p>Linka vznikne mezi dvěma letišti na doloženém přímém úseku. Katalog sjednocuje oba směry. Zdroj a období se zobrazí po výběru linky. Některé spoje se od data zveřejnění mohly změnit. Vzdálenost se počítá po povrchu koule.</p>
       <ul><li><a href="https://www.caa.co.uk/data-and-analysis/uk-aviation-market/airports/uk-airport-data/uk-airport-data-2025/annual-2025/">UK CAA, tabulka 12.1</a> · mezinárodní britské spoje, 2025</li><li><a href="https://github.com/Unison-Consulting-Inc/AirportData">BTS T-100 / AirportData</a> · americké vnitrostátní a mezinárodní úseky, 2025</li><li><a href="https://www.anac.gov.br/acesso-a-informacao/dados-abertos/areas-de-atuacao/voos-e-operacoes-aereas/dados-estatisticos-do-transporte-aereo/48-dados-estatisticos-do-transporte-aereo">ANAC, Dados Estatísticos do Transporte Aéreo</a> · brazilské úseky, 2025</li><li><a href="https://www.bitre.gov.au/sites/default/files/documents/Domestic-Aviation-Activity-2025.pdf#page=9">BITRE, tabulka 1</a> · vybrané australské vnitrostátní spoje, 2025</li><li><a href="https://openflights.org/data.php">OpenFlights · ODbL</a> · celosvětový archiv přímých spojení kolem června 2014</li></ul></section>
-    <section><h3>Údaje o letištích</h3><p>Katalog poskytuje <a href="https://ourairports.com/data/">OurAirports</a>, rok otevření čerpá z <a href="https://www.wikidata.org/wiki/Wikidata:Licensing">Wikidat</a> a oficiálních materiálů. Roční statistiku uvádíme s konkrétním zdrojem a rozsahem. Kromě zdrojů výše používáme <a href="https://aci.aero/2026/07/15/worlds-busiest-airports-atlanta-holds-asia-climbs-strong-demand-while-asia-pacific-growth-reshape-the-rankings/">ACI World</a>, <a href="https://ec.europa.eu/eurostat/databrowser/view/avia_paoa/default/table">Eurostat</a>, <a href="https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=2310025301">Statistics Canada</a>, <a href="https://www.caac.gov.cn/PHONE/XXGK_17/XXGK/TJSJ/202602/t20260226_230119.html">čínský úřad CAAC</a>, <a href="https://www.mlit.go.jp/koku/15_bf_000185.html">japonské ministerstvo dopravy</a> a <a href="https://www.prg.aero/navrat-k-rekordnim-cislum-prazske-letiste-ve-roce-2025-odbavilo-temer-178-milionu-cestujicich">Letiště Praha</a>.</p></section>
+    <section><h3>Údaje o letištích</h3><p>Katalog poskytuje <a href="https://ourairports.com/data/">OurAirports</a>. Roční statistiku uvádíme s konkrétním zdrojem a rozsahem. Kromě zdrojů výše používáme <a href="https://aci.aero/2026/07/15/worlds-busiest-airports-atlanta-holds-asia-climbs-strong-demand-while-asia-pacific-growth-reshape-the-rankings/">ACI World</a>, <a href="https://ec.europa.eu/eurostat/databrowser/view/avia_paoa/default/table">Eurostat</a>, <a href="https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=2310025301">Statistics Canada</a>, <a href="https://www.caac.gov.cn/PHONE/XXGK_17/XXGK/TJSJ/202602/t20260226_230119.html">čínský úřad CAAC</a>, <a href="https://www.mlit.go.jp/koku/15_bf_000185.html">japonské ministerstvo dopravy</a> a <a href="https://www.prg.aero/navrat-k-rekordnim-cislum-prazske-letiste-ve-roce-2025-odbavilo-temer-178-milionu-cestujicich">Letiště Praha</a>.</p></section>
     <section><h3>Mapový podklad</h3><p><a href="https://www.naturalearthdata.com/">Natural Earth</a> dodává pevniny a hranice podle faktické správy v měřítkové úrovni 1 : 50 000 000. Ortografické vykreslení využívá <a href="https://d3js.org/d3-geo">D3 Geo</a>, <a href="https://github.com/topojson/topojson-client">TopoJSON Client</a> a HTML Canvas. <a href="./licenses.txt">Licence knihoven a písem</a>.</p></section>
+    <p class="project-credit">Projekt ACART · Katedra geoinformatiky PřF UP v Olomouci</p>
   </dialog>
   <div id="announce" class="sr" role="status"></div>
 </body>
