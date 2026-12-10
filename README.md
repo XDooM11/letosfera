@@ -1,6 +1,6 @@
 # LETosféra
 
-[Veřejná aplikace](https://xdoom11.github.io/aeroatlas-acart/)
+[Veřejná aplikace](https://xdoom11.github.io/letosfera/)
 
 Interaktivní 3D globus přímých linek a detailů 4 134 letišť s ověřenými letištními statistikami. Projekt ACART, Katedra geoinformatiky PřF Univerzity Palackého v Olomouci.
 
